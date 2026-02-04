@@ -1,0 +1,15 @@
+# 실행 명령어
+# ansible-playbook -i ansible/inventory/hosts.ini ansible/playbooks/run_diagnostic.yml
+---
+- name: Rocky9 진단 스크립트 실행
+  hosts: rocky9
+  become: yes  # 스크립트가 시스템 정보를 보려면 root 권한(sudo)이 필요할 겁니다
+  
+  tasks:
+    - name: U01.sh 스크립트 전송 및 실행
+      script: scripts/rocky9/U01.sh
+      register: result_u01  # 실행 결과를 'result_u01'이라는 변수 통에 담습니다.
+
+    - name: 실행 결과(표준 출력) 보여주기
+      debug:
+        msg: "{{ result_u01.stdout_lines }}"
