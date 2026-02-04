@@ -1,0 +1,36 @@
+# 실행 방법
+# ansible-playbook playbooks/init_ssh.yml
+---
+- name: 리눅스 서버 초기 키 배포 (sshpass 사용)
+  hosts: linux
+  gather_facts: no
+  connection: ssh
+  
+  # 실행 시 비밀번호를 한 번 물어봅니다
+  vars_prompt:
+    - name: ansible_password
+      prompt: "모든 리눅스 서버의 공통 접속 비밀번호를 입력하세요"
+      private: yes
+
+  tasks:
+    - name: 0. .ssh 디렉토리가 없으면 생성
+      local_action:
+        module: file
+        path: "~/.ssh"
+        state: directory
+        mode: '0700'
+      run_once: true
+
+    - name: 1. Control Node에 SSH 키가 없으면 생성
+      local_action:
+        module: openssh_keypair
+        path: "~/.ssh/id_rsa"
+        type: rsa
+        size: 2048
+      run_once: true
+
+    - name: 2. 대상 서버에 Public Key 심기
+      authorized_key:
+        user: "{{ ansible_user }}"
+        state: present
+        key: "{{ lookup('file', '~/.ssh/id_rsa.pub') }}"
