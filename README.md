@@ -1,6 +1,7 @@
 # AutoEver_Automated_Diagnostics
 
 # 구조
+```
 AutoEver_Automated_Diagnostics/
 ├── .github/
 │   └── workflows/
@@ -38,3 +39,4 @@ AutoEver_Automated_Diagnostics/
 ├── .gitignore                   # 불필요한 파일 제외
 ├── README.md                    # 프로젝트 설명 및 실행 가이드
 └── requirements.txt             # Python 의존성 (pandas, openpyxl 등)
+```
