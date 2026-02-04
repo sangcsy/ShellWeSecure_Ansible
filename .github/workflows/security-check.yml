@@ -3,11 +3,11 @@ name: ISMS Script Security Check
 on:
   # 1. 메인과 개발 브랜치는 Push 될 때마다 무조건 검사
   push:
-    branches: [ "main", "develop" ]
+    branches: ["main", "develop"]
   
   # 2. PR은 모든 브랜치에서 발생할 때 검사 (단, 문서 파일 수정은 무시)
   pull_request:
-    branches: [ "**" ] # 모든 브랜치 대상
+    branches: ["**"] # 모든 브랜치 대상
     paths-ignore:      # 엑셀, 마크다운 등 코드 아닌 파일 수정 시엔 실행 X (자원 절약)
       - '**/*.md'
       - '**/*.xlsx'
