@@ -1,0 +1,35 @@
+name: ISMS Script Security Check
+
+on:
+  # 1. 메인과 개발 브랜치는 Push 될 때마다 무조건 검사
+  push:
+    branches: [ "main", "develop" ]
+  
+  # 2. PR은 모든 브랜치에서 발생할 때 검사 (단, 문서 파일 수정은 무시)
+  pull_request:
+    branches: [ "**" ] # 모든 브랜치 대상
+    paths-ignore:      # 엑셀, 마크다운 등 코드 아닌 파일 수정 시엔 실행 X (자원 절약)
+      - '**/*.md'
+      - '**/*.xlsx'
+      - '**/*.csv'
+
+jobs:
+  static-analysis:
+    name: Shell & Ansible Lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v3
+
+      # 3. 쉘 스크립트 검사 (오류 수준만 잡도록 설정)
+      - name: Run ShellCheck
+        uses: ludeeus/action-shellcheck@master
+        with:
+          scandir: '.'
+          severity: warning  # error, warning, info 중 warning 이상만
+
+      # 4. 앤서블 린트 검사
+      - name: Run Ansible Lint
+        uses: ansible/ansible-lint@v6
+        with:
+          path: '.'
