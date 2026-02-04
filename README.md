@@ -40,3 +40,16 @@ AutoEver_Automated_Diagnostics/
 ├── README.md                    # 프로젝트 설명 및 실행 가이드
 └── requirements.txt             # Python 의존성 (pandas, openpyxl 등)
 ```
+
+# 브랜치/커밋 규칙
+```
+브랜치 네이밍 (Branch Naming)
+구조:
+	develop/[대상]/[분류]			: develop/rocky/계정관리
+	feature/[이니셜]-[작업요약]	: feature/JYS-rocky9-U01-U20
+	
+커밋 메시지 (Commit Message)
+구조:
+	[코드] 작업 내용				: [U-01] root 원격 접속 제한 로직 추가
+								: [Common] JSON 출력 포맷 버그 수정
+```
