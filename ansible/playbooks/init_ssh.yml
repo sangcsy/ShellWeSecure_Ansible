@@ -5,12 +5,6 @@
   hosts: linux
   gather_facts: no
   connection: ssh
-  
-  # 실행 시 비밀번호를 한 번 물어봅니다
-  vars_prompt:
-    - name: ansible_password
-      prompt: "모든 리눅스 서버의 공통 접속 비밀번호를 입력하세요"
-      private: yes
 
   tasks:
     - name: 0. .ssh 디렉토리가 없으면 생성
