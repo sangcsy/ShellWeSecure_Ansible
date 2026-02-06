@@ -30,6 +30,18 @@ else
     VAULT_OPT="--ask-vault-pass"
 fi
 
+# 결과 디렉토리 설정 (로그 및 파일 저장용)
+if [ -n "$ANSIBLE_RESULT_PATH" ]; then
+    # 1. 절대 경로 생성 ($PROJECT_ROOT 기준)
+    export RESULT_PATH="$PROJECT_ROOT/$ANSIBLE_RESULT_PATH"
+
+    # 2. 폴더가 없으면 자동 생성 (mkdir -p)
+    if [ ! -d "$RESULT_PATH" ]; then
+        echo "📁 결과 저장 폴더를 생성합니다: $RESULT_PATH"
+        mkdir -p "$RESULT_PATH"
+    fi
+fi
+
 # 2. 실행
 cd "$ANSIBLE_DIR" || exit
 

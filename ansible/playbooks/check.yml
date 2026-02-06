@@ -65,7 +65,7 @@
     - name: 결과 JSON을 Ansible 서버로 가져오기
       fetch:
         src: "{{ check_result_file }}"
-        dest: "{{ playbook_dir }}/results/{{ inventory_hostname }}_{{ ansible_date_time.date }}.json"
+        dest: "{{ lookup('env', 'RESULT_PATH') }}/{{ inventory_hostname }}_{{ ansible_date_time.date }}.json"
         flat: yes
       become: yes
 
