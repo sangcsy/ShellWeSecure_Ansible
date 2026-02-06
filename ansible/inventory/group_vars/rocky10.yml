@@ -1,0 +1,6 @@
+---
+# Rocky Linux 10 전용 변수
+
+local_script_dir: /home/master/lab/AutoEver_Automated_Diagnostics/scripts/rocky10
+os_type: rocky
+os_version: "10"

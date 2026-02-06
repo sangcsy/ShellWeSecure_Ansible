@@ -1,0 +1,14 @@
+{
+    "CHECK_COUNT": 1,
+    "HOSTNAME": "rocky9-server2",
+    "OS_TYPE": "rocky",
+    "OS_VERSION": "9",
+    "RESULTS": [
+        {
+            "CHECK_CODE": "U-07",
+            "CURRENT_STATE": "/home/server2/.ansible/tmp/ansible-tmp-1770301373.2410498-18817-255935315275874/U-07.sh: 줄 19: 예기치 않은 토큰 '\"DEBUG: SCRIPT STARTED\\n\"' 근처에서 문법 오류",
+            "STATUS": ""
+        }
+    ],
+    "TIMESTAMP": "2026-02-05T18:41:00Z"
+}
