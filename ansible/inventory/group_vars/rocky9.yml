@@ -1,0 +1,9 @@
+---
+# Rocky Linux 9 전용 변수
+
+# 점검 스크립트 경로 (절대 경로로 지정)
+local_script_dir: /home/master/lab/AutoEver_Automated_Diagnostics/scripts/rocky9
+
+# OS 정보
+os_type: rocky
+os_version: "9"

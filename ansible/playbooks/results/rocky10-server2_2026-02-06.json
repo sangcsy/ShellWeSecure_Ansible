@@ -1,0 +1,14 @@
+{
+    "CHECK_COUNT": 1,
+    "HOSTNAME": "rocky10-server2",
+    "OS_TYPE": "rocky",
+    "OS_VERSION": "10",
+    "RESULTS": [
+        {
+            "CHECK_CODE": "U-07",
+            "CURRENT_STATE": "양호",
+            "STATUS": ""
+        }
+    ],
+    "TIMESTAMP": "2026-02-05T18:41:00Z"
+}
