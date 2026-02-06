@@ -1,0 +1,30 @@
+---
+- name: 로컬 스크립트 파일 존재 확인
+  stat:
+    path: "{{ local_script_dir }}/{{ code }}.sh"
+  delegate_to: localhost
+  register: script_stat
+  become: no
+  vars:
+    ansible_become: no
+
+- name: 스크립트를 대상 서버로 복사 및 실행
+  script:
+    cmd: "{{ local_script_dir }}/{{ code }}.sh"
+    executable: /bin/bash
+  register: script_output
+  changed_when: false
+  failed_when: false
+  when: script_stat.stat.exists
+  become: yes
+
+- name: 점검 결과 수집
+  set_fact:
+    results: "{{ results + [ {
+      'CHECK_CODE': code,
+      'STATUS': (script_output.stdout_lines[0] | default('CHECK_FAIL') | trim)
+                if script_stat.stat.exists else 'SCRIPT_NOT_FOUND',
+      'CURRENT_STATE': (script_output.stdout_lines[1] | default('N/A') | trim)
+                       if script_stat.stat.exists else 'Script file does not exist'
+    } ] }}"
+  become: no

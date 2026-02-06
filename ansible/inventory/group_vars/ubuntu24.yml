@@ -1,0 +1,6 @@
+---
+# Ubuntu 24 전용 변수
+
+local_script_dir: /home/master/lab/AutoEver_Automated_Diagnostics/scripts/ubuntu24
+os_type: ubuntu
+os_version: "24"
