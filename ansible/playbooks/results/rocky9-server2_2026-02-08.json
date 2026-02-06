@@ -1,0 +1,14 @@
+{
+    "CHECK_COUNT": 1,
+    "HOSTNAME": "rocky9-server2",
+    "OS_TYPE": "rocky",
+    "OS_VERSION": "9",
+    "RESULTS": [
+        {
+            "CHECK_CODE": "U-61",
+            "CURRENT_STATE": "SNMP 접근 제어 설정 양호: [com2sec configured] [access control configured]",
+            "STATUS": "양호"
+        }
+    ],
+    "TIMESTAMP": "2026-02-07T15:01:51Z"
+}
