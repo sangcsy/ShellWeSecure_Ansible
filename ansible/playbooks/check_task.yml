@@ -18,13 +18,19 @@
   when: script_stat.stat.exists
   become: yes
 
+- name: 출력 라인 안전하게 파싱
+  set_fact:
+    parsed_lines: "{{ script_output.stdout.split('\n') | select('string') | map('trim') | select | list }}"
+  when: 
+    - script_stat.stat.exists
+    - script_output.stdout is defined
+  become: no
+
 - name: 점검 결과 수집
   set_fact:
     results: "{{ results + [ {
       'CHECK_CODE': code,
-      'STATUS': (script_output.stdout_lines[0] | default('CHECK_FAIL') | trim)
-                if script_stat.stat.exists else 'SCRIPT_NOT_FOUND',
-      'CURRENT_STATE': (script_output.stdout_lines[1] | default('N/A') | trim)
-                       if script_stat.stat.exists else 'Script file does not exist'
+      'STATUS': (parsed_lines[0] | default('CHECK_FAIL')) if (script_stat.stat.exists and parsed_lines is defined) else 'SCRIPT_NOT_FOUND',
+      'CURRENT_STATE': (parsed_lines[1] | default('N/A')) if (script_stat.stat.exists and parsed_lines is defined and parsed_lines | length > 1) else ('N/A' if script_stat.stat.exists else 'Script file does not exist')
     } ] }}"
   become: no
