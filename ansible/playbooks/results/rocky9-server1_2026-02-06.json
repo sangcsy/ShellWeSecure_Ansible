@@ -11,33 +11,33 @@
         },
         {
             "CHECK_CODE": "U-02",
-            "CURRENT_STATE": "/home/server1/.ansible/tmp/ansible-tmp-1770303790.1740384-20285-238291755024111/U-02.sh: line 23: check_root: command not found",
-            "STATUS": "/home/server1/.ansible/tmp/ansible-tmp-1770303790.1740384-20285-238291755024111/U-02.sh: line 20: /home/server1/.ansible/tmp/ansible-tmp-1770303790.1740384-20285-238291755024111/common.sh: No such file or directory"
+            "CURRENT_STATE": "/home/server1/.ansible/tmp/ansible-tmp-1770359226.8826537-5101-12747344101119/U-02.sh: line 23: check_root: command not found",
+            "STATUS": "/home/server1/.ansible/tmp/ansible-tmp-1770359226.8826537-5101-12747344101119/U-02.sh: line 20: /home/server1/.ansible/tmp/ansible-tmp-1770359226.8826537-5101-12747344101119/common.sh: No such file or directory"
         },
         {
             "CHECK_CODE": "U-03",
-            "CURRENT_STATE": "/home/server1/.ansible/tmp/ansible-tmp-1770303791.1779938-20309-143391781126535/U-03.sh: line 19: check_root: command not found",
-            "STATUS": "/home/server1/.ansible/tmp/ansible-tmp-1770303791.1779938-20309-143391781126535/U-03.sh: line 16: /home/server1/.ansible/tmp/ansible-tmp-1770303791.1779938-20309-143391781126535/common.sh: No such file or directory"
+            "CURRENT_STATE": "/home/server1/.ansible/tmp/ansible-tmp-1770359227.4185214-5149-123470513536272/U-03.sh: line 19: check_root: command not found",
+            "STATUS": "/home/server1/.ansible/tmp/ansible-tmp-1770359227.4185214-5149-123470513536272/U-03.sh: line 16: /home/server1/.ansible/tmp/ansible-tmp-1770359227.4185214-5149-123470513536272/common.sh: No such file or directory"
         },
         {
             "CHECK_CODE": "U-04",
-            "CURRENT_STATE": "/home/server1/.ansible/tmp/ansible-tmp-1770303792.3014593-20333-211270157925622/U-04.sh: line 20: check_root: command not found",
-            "STATUS": "/home/server1/.ansible/tmp/ansible-tmp-1770303792.3014593-20333-211270157925622/U-04.sh: line 17: /home/server1/.ansible/tmp/ansible-tmp-1770303792.3014593-20333-211270157925622/common.sh: No such file or directory"
+            "CURRENT_STATE": "/home/server1/.ansible/tmp/ansible-tmp-1770359227.9532182-5208-60502759160413/U-04.sh: line 20: check_root: command not found",
+            "STATUS": "/home/server1/.ansible/tmp/ansible-tmp-1770359227.9532182-5208-60502759160413/U-04.sh: line 17: /home/server1/.ansible/tmp/ansible-tmp-1770359227.9532182-5208-60502759160413/common.sh: No such file or directory"
         },
         {
             "CHECK_CODE": "U-05",
-            "CURRENT_STATE": "/home/server1/.ansible/tmp/ansible-tmp-1770303793.2745097-20369-207664300912854/U-05.sh: line 19: check_root: command not found",
-            "STATUS": "/home/server1/.ansible/tmp/ansible-tmp-1770303793.2745097-20369-207664300912854/U-05.sh: line 16: /home/server1/.ansible/tmp/ansible-tmp-1770303793.2745097-20369-207664300912854/common.sh: No such file or directory"
+            "CURRENT_STATE": "/home/server1/.ansible/tmp/ansible-tmp-1770359228.451789-5256-108834396684206/U-05.sh: line 19: check_root: command not found",
+            "STATUS": "/home/server1/.ansible/tmp/ansible-tmp-1770359228.451789-5256-108834396684206/U-05.sh: line 16: /home/server1/.ansible/tmp/ansible-tmp-1770359228.451789-5256-108834396684206/common.sh: No such file or directory"
         },
         {
             "CHECK_CODE": "U-06",
-            "CURRENT_STATE": "/home/server1/.ansible/tmp/ansible-tmp-1770303794.4018872-20401-95414323544160/U-06.sh: line 20: check_root: command not found",
-            "STATUS": "/home/server1/.ansible/tmp/ansible-tmp-1770303794.4018872-20401-95414323544160/U-06.sh: line 17: /home/server1/.ansible/tmp/ansible-tmp-1770303794.4018872-20401-95414323544160/common.sh: No such file or directory"
+            "CURRENT_STATE": "/home/server1/.ansible/tmp/ansible-tmp-1770359228.973648-5304-233075920108221/U-06.sh: line 20: check_root: command not found",
+            "STATUS": "/home/server1/.ansible/tmp/ansible-tmp-1770359228.973648-5304-233075920108221/U-06.sh: line 17: /home/server1/.ansible/tmp/ansible-tmp-1770359228.973648-5304-233075920108221/common.sh: No such file or directory"
         },
         {
             "CHECK_CODE": "U-07",
-            "CURRENT_STATE": "양호",
-            "STATUS": ""
+            "CURRENT_STATE": "불필요한 계정이 존재하지 않음",
+            "STATUS": "양호"
         },
         {
             "CHECK_CODE": "U-08",
@@ -340,5 +340,5 @@
             "STATUS": "SCRIPT_NOT_FOUND"
         }
     ],
-    "TIMESTAMP": "2026-02-05T19:18:08Z"
+    "TIMESTAMP": "2026-02-06T06:29:41Z"
 }
