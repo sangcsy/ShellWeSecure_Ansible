@@ -1,5 +1,5 @@
 {
-    "CHECK_COUNT": 3,
+    "CHECK_COUNT": 4,
     "HOSTNAME": "rocky9-server1",
     "OS_TYPE": "rocky",
     "OS_VERSION": "9",
@@ -18,7 +18,12 @@
             "CHECK_CODE": "U-63",
             "CURRENT_STATE": "모든 sudoers 파일 소유자 및 권한(640 이하) 양호: [/etc/sudoers: 소유자(root) 및 권한(0440) 적절] [/etc/sudoers.d/: 소유자(root) 및 권한(0640) 적절] [/etc/sudoers.d/ansible_managed_server1: 소유자(root) 및 권한(0440) 적절] [/etc/sudoers.d/server1: 소유자(root) 및 권한(0400) 적절]",
             "STATUS": "양호"
+        },
+        {
+            "CHECK_CODE": "U-67",
+            "CURRENT_STATE": "모든 로그 파일 소유자(root) 및 권한(644 이하) 양호 (총 17개 파일): [/var/log: 16개 파일 양호] [/var/log/audit: 1개 파일 양호]",
+            "STATUS": "양호"
         }
     ],
-    "TIMESTAMP": "2026-02-08T10:17:12Z"
+    "TIMESTAMP": "2026-02-08T11:26:27Z"
 }
