@@ -99,7 +99,26 @@ check_ssh_banner() {
     fi
 }
 
-# 3. FTP 배너 확인
+# 3. Telnet 배너 확인
+check_telnet_banner() {
+    # Telnet 서비스 실행 여부 확인
+    if ! systemctl is-active --quiet telnet.socket 2>/dev/null && \
+       ! pgrep -x telnetd >/dev/null 2>&1; then
+        echo "NOT_RUNNING:"
+        return 0
+    fi
+
+    # Telnet 배너는 /etc/issue.net 사용
+    if [ -f /etc/issue.net ] && [ -s /etc/issue.net ]; then
+        echo "OK:Telnet banner(/etc/issue.net) configured"
+        return 0
+    else
+        echo "VULN:Telnet banner(/etc/issue.net) not configured"
+        return 1
+    fi
+}
+
+# 4. FTP 배너 확인
 check_ftp_banner() {
     local has_service=false
     local has_vuln=false
@@ -160,7 +179,7 @@ check_ftp_banner() {
     fi
 }
 
-# 4. SMTP 배너 확인
+# 5. SMTP 배너 확인
 check_smtp_banner() {
     local has_service=false
     local has_vuln=false
@@ -225,7 +244,7 @@ check_smtp_banner() {
     fi
 }
 
-# 5. DNS 배너 확인
+# 6. DNS 배너 확인
 check_dns_banner() {
     # BIND (named) 확인
     if systemctl is-active --quiet named 2>/dev/null || pgrep -x named >/dev/null 2>&1; then
@@ -275,7 +294,21 @@ if [ "$ssh_result" != "NOT_RUNNING:" ]; then
     fi
 fi
 
-# 3. FTP 배너 확인
+# [추가] (QA 반영)
+# 3. Telnet 배너 확인
+telnet_result=$(check_telnet_banner)
+if [ "$telnet_result" != "NOT_RUNNING:" ]; then
+    checked_items=$((checked_items + 1))
+    if echo "$telnet_result" | grep -q "^VULN:"; then
+        status="취약"
+        vuln_reasons="${vuln_reasons}[${telnet_result#VULN:}] "
+        vuln_count=$((vuln_count + 1))
+    elif echo "$telnet_result" | grep -q "^OK:"; then
+        all_ok_status="${all_ok_status}[${telnet_result#OK:}] "
+    fi
+fi
+
+# 4. FTP 배너 확인
 ftp_result=$(check_ftp_banner)
 if [ "$ftp_result" != "NOT_RUNNING:" ]; then
     checked_items=$((checked_items + 1))
@@ -288,7 +321,7 @@ if [ "$ftp_result" != "NOT_RUNNING:" ]; then
     fi
 fi
 
-# 4. SMTP 배너 확인
+# 5. SMTP 배너 확인
 smtp_result=$(check_smtp_banner)
 if [ "$smtp_result" != "NOT_RUNNING:" ]; then
     checked_items=$((checked_items + 1))
@@ -301,7 +334,7 @@ if [ "$smtp_result" != "NOT_RUNNING:" ]; then
     fi
 fi
 
-# 5. DNS 배너 확인
+# 6. DNS 배너 확인
 dns_result=$(check_dns_banner)
 if [ "$dns_result" != "NOT_RUNNING:" ]; then
     checked_items=$((checked_items + 1))

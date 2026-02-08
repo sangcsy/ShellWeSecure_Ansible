@@ -41,8 +41,8 @@ check_snmp_access_control() {
         return 1
     fi
     
-    # 주석과 빈 줄 제외하고 실제 설정 추출
-    local active_config=$(grep -v "^#" "$config_file" | grep -v "^$")
+    # 주석/빈줄 제거 + inline 주석 제거 (QA 반영)
+    local active_config=$(sed -e 's/#.*//' -e '/^[[:space:]]*$/d' "$config_file")
     
     # 취약점 체크용 변수
     local has_vulnerable=false
@@ -95,6 +95,12 @@ check_snmp_access_control() {
             fi
         fi
     done <<< "$active_config"
+
+    # [추가] SNMPv3 사용자 기반 접근 제어 확인 (QA 반영)
+    if echo "$active_config" | grep -E "^(createUser|rouser|rwuser)" >/dev/null; then
+        has_control=true
+        control_items="${control_items}[SNMPv3 user-based access control configured] "
+    fi
     
     # 2. com2sec 지시자 확인 (IP 기반 접근 제어)
     if echo "$active_config" | grep -E "^com2sec" >/dev/null; then
