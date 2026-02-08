@@ -1,0 +1,19 @@
+{
+    "CHECK_COUNT": 2,
+    "HOSTNAME": "rocky9-server1",
+    "OS_TYPE": "rocky",
+    "OS_VERSION": "9",
+    "RESULTS": [
+        {
+            "CHECK_CODE": "U-61",
+            "CURRENT_STATE": "SNMP 서비스 미설치",
+            "STATUS": "양호"
+        },
+        {
+            "CHECK_CODE": "U-62",
+            "CURRENT_STATE": "모든 서비스 경고 메시지 설정 양호: [/etc/motd: 설정됨] [/etc/issue: 설정됨] [/etc/issue.net: 설정됨] [SSH Banner: /etc/ssh/ssh_banner 설정됨]",
+            "STATUS": "양호"
+        }
+    ],
+    "TIMESTAMP": "2026-02-08T09:50:40Z"
+}
