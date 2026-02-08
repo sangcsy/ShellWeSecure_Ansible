@@ -1,19 +1,24 @@
 {
-    "CHECK_COUNT": 2,
+    "CHECK_COUNT": 3,
     "HOSTNAME": "rocky9-server2",
     "OS_TYPE": "rocky",
     "OS_VERSION": "9",
     "RESULTS": [
         {
             "CHECK_CODE": "U-61",
-            "CURRENT_STATE": "SNMP 접근 제어 설정 양호: [com2sec configured] [access control configured]",
-            "STATUS": "양호"
+            "CURRENT_STATE": "취약한 SNMP 설정 발견: [rocommunity 'public' with 'default' (all hosts)] [com2sec allows all hosts]",
+            "STATUS": "취약"
         },
         {
             "CHECK_CODE": "U-62",
             "CURRENT_STATE": "경고 메시지 미설정 항목(2개) 발견:[/etc/motd: 비어있음] [SSH: Banner 미설정]",
             "STATUS": "취약"
+        },
+        {
+            "CHECK_CODE": "U-63",
+            "CURRENT_STATE": "취약 설정 발견(총 1개):[/etc/sudoers.d/: User권한이상(7) Group권한이상(5) ]",
+            "STATUS": "취약"
         }
     ],
-    "TIMESTAMP": "2026-02-08T09:50:40Z"
+    "TIMESTAMP": "2026-02-08T10:17:12Z"
 }
