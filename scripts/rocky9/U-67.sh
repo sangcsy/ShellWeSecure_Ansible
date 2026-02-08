@@ -15,7 +15,7 @@ vuln_reasons=""
 checked_files=0
 vuln_count=0
 
-# 전역 결과 변수
+# 전역 결과 변수 
 g_result_msg=""
 g_result_status=""
 

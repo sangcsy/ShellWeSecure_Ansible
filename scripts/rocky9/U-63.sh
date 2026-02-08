@@ -83,7 +83,7 @@ check_sudoers_file() {
     fi
 }
 
-# 메인 점검 로직
+# 메인 점검 로직 
 all_ok_status=""
 
 # 1. /etc/sudoers 파일 점검
