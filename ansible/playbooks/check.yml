@@ -1,9 +1,24 @@
 ---
-- name: 보안 점검 자동화 (스크립트 배포 없이 실행)
+- name: OT 보안 점검 (대상 서버 가용성 최우선)
   hosts: all
   vars:
     check_list: "{{ target_codes.split(',') if target_codes is defined else all_checks }}"
     local_script_dir: "{{ playbook_dir }}/../../scripts/{{ os_type }}{{ os_version }}"
+    
+    # ========== OT 가용성 보호 설정 ==========
+    max_cpu_threshold: 50.0
+    max_memory_threshold: 70.0
+    max_load_average: 2.0
+    check_interval: 5
+    script_timeout: 30
+    script_nice_level: 19
+    script_ionice_class: 3
+    emergency_stop: true
+    
+    # Slack 알림 설정 (선택사항)
+    slack_webhook_url: "SLACK_WEBHOOK_URL_REMOVED"
+    enable_slack_notification: true  # true로 변경하면 Slack 알림 활성화
+    # ======================================
 
   tasks:
     - name: 필수 변수 검증
@@ -12,8 +27,8 @@
           - all_checks is defined
           - os_type is defined
           - os_version is defined
-        fail_msg: "필수 변수가 정의되지 않았습니다. group_vars를 확인하세요."
-      become: no  # ← 추가
+        fail_msg: "필수 변수가 정의되지 않았습니다."
+      become: no
 
     - name: 로컬 스크립트 디렉토리 존재 확인
       stat:
@@ -22,35 +37,151 @@
       register: local_dir_stat
       become: no
       vars:
-        ansible_become: no  # ← 명시적으로 become 비활성화
+        ansible_become: no
 
     - name: 스크립트 디렉토리 없을 시 중단
       fail:
         msg: "로컬 스크립트 디렉토리가 없습니다: {{ local_script_dir }}"
       when: not local_dir_stat.stat.exists
-      become: no  # ← 추가
-
-    - name: 결과 디렉토리 생성 (대상 서버)
-      file:
-        path: "{{ result_dir }}"
-        state: directory
-        mode: '0755'
-      become: yes
+      become: no
 
     - name: 결과 변수 초기화
       set_fact:
         results: []
-      become: no  # ← 추가
+        emergency_stopped: false
+        system_monitoring: []
+      become: no
 
-    - name: 보안 점검 실행 (반복)
+    # ========== 대상 서버 사전 점검 ==========
+    - name: "[대상 서버] 점검 시작 전 시스템 상태 확인"
+      shell: |
+        #!/bin/bash
+        # CPU: 5초 평균 (더 안정적)
+        CPU=$(awk '{u=$2+$4; t=$2+$4+$5; if (NR==1){u1=u; t1=t;} else print ($2+$4-u1) * 100 / (t-t1) }' \
+              <(grep 'cpu ' /proc/stat) <(sleep 2;grep 'cpu ' /proc/stat) | awk '{printf "%.1f", $1}')
+        # 메모리
+        MEM=$(free | grep Mem | awk '{printf "%.1f", $3/$2 * 100.0}')
+        # Load Average (1분)
+        LOAD=$(cat /proc/loadavg | awk '{print $1}')
+        echo "CPU:$CPU"
+        echo "MEM:$MEM"
+        echo "LOAD:$LOAD"
+      register: baseline_system
+      changed_when: false
+      failed_when: false
+      become: yes
+
+    # ========== ★★★ 핵심 수정: 명시적 타입 변환 ★★★ ==========
+    - name: "[대상 서버] 기준선 시스템 상태 파싱 및 타입 변환"
+      set_fact:
+        baseline_cpu: "{{ (baseline_system.stdout_lines | select('match', '^CPU:') | first | regex_replace('^CPU:', '') | trim | float) }}"
+        baseline_mem: "{{ (baseline_system.stdout_lines | select('match', '^MEM:') | first | regex_replace('^MEM:', '') | trim | float) }}"
+        baseline_load: "{{ (baseline_system.stdout_lines | select('match', '^LOAD:') | first | regex_replace('^LOAD:', '') | trim | float) }}"
+
+    - name: "[대상 서버] 기준선 시스템 상태 출력"
+      debug:
+        msg:
+          - "╔════════════════════════════════════════════════════════╗"
+          - "║   대상 서버 점검 전 상태 ({{ inventory_hostname }})   "
+          - "╠════════════════════════════════════════════════════════╣"
+          - "║ CPU 사용률: {{ baseline_cpu }}%"
+          - "║ 메모리 사용률: {{ baseline_mem }}%"
+          - "║ Load Average: {{ baseline_load }}"
+          - "╠════════════════════════════════════════════════════════╣"
+          - "║ 임계치 설정:"
+          - "║   - CPU: {{ max_cpu_threshold }}% 이하 유지"
+          - "║   - 메모리: {{ max_memory_threshold }}% 이하 유지"
+          - "║   - Load: {{ max_load_average }} 이하 유지"
+          - "╚════════════════════════════════════════════════════════╝"
+
+    # ========== 사전 안전성 체크 ==========
+    - name: "[대상 서버] 사전 부하 상태 확인 및 플래그 설정"
+      set_fact:
+        pre_check_overloaded: true
+        emergency_stopped: true
+      when: >
+        baseline_cpu | float > max_cpu_threshold | float or
+        baseline_mem | float > max_memory_threshold | float or
+        baseline_load | float > max_load_average | float
+
+    - name: "[대상 서버] 사전 부하 상태 경고 메시지"
+      debug:
+        msg: |
+          ⚠️  대상 서버가 이미 고부하 상태입니다. 점검을 시작할 수 없습니다.
+          현재 상태: CPU {{ baseline_cpu }}%, MEM {{ baseline_mem }}%, LOAD {{ baseline_load }}
+          임계치: CPU {{ max_cpu_threshold }}%, MEM {{ max_memory_threshold }}%, LOAD {{ max_load_average }}
+      when: pre_check_overloaded is defined and pre_check_overloaded
+
+    # ========== 중요 프로세스 확인 ==========
+    - name: "[대상 서버] 보호할 중요 프로세스 목록 확인"
+      shell: |
+        ps aux | grep -E 'scada|plc|dcs|modbus|opc' | grep -v grep || echo "NONE"
+      register: critical_processes
+      changed_when: false
+      failed_when: false
+      become: yes
+
+    - name: "[대상 서버] 중요 프로세스 목록"
+      debug:
+        msg:
+          - "========== 보호 대상 프로세스 =========="
+          - "{{ critical_processes.stdout_lines }}"
+          - "========================================"
+
+    # ========== 보안 점검 실행 ==========
+    - name: "[대상 서버] 보안 점검 실행 (부하 모니터링 포함)"
       include_tasks: check_task.yml
       loop: "{{ check_list }}"
       loop_control:
         loop_var: code
+        index_var: check_index
+      when: 
+        - not emergency_stopped
+        - not (pre_check_overloaded is defined and pre_check_overloaded)
 
-    - name: 결과 JSON 파일 저장 (대상 서버)
+    # ========== 점검 완료 후 시스템 상태 확인 ==========
+    - name: "[대상 서버] 점검 완료 후 시스템 상태 확인"
+      shell: |
+        #!/bin/bash
+        # CPU: 5초 평균
+        CPU=$(awk '{u=$2+$4; t=$2+$4+$5; if (NR==1){u1=u; t1=t;} else print ($2+$4-u1) * 100 / (t-t1) }' \
+              <(grep 'cpu ' /proc/stat) <(sleep 2;grep 'cpu ' /proc/stat) | awk '{printf "%.1f", $1}')
+        # 메모리
+        MEM=$(free | grep Mem | awk '{printf "%.1f", $3/$2 * 100.0}')
+        # Load Average (1분)
+        LOAD=$(cat /proc/loadavg | awk '{print $1}')
+        echo "CPU:$CPU"
+        echo "MEM:$MEM"
+        echo "LOAD:$LOAD"
+      register: final_system
+      changed_when: false
+      failed_when: false
+      become: yes
+      when: not (pre_check_overloaded is defined and pre_check_overloaded)
+
+    - name: "[대상 서버] 최종 시스템 상태 파싱 및 타입 변환"
+      set_fact:
+        final_cpu: "{{ (final_system.stdout_lines | select('match', '^CPU:') | first | regex_replace('^CPU:', '') | trim | float) }}"
+        final_mem: "{{ (final_system.stdout_lines | select('match', '^MEM:') | first | regex_replace('^MEM:', '') | trim | float) }}"
+        final_load: "{{ (final_system.stdout_lines | select('match', '^LOAD:') | first | regex_replace('^LOAD:', '') | trim | float) }}"
+      when: not (pre_check_overloaded is defined and pre_check_overloaded)
+
+    - name: "[대상 서버] 점검 영향도 계산"
+      set_fact:
+        cpu_impact: "{{ ((final_cpu | float - baseline_cpu | float) | round(2)) }}"
+        mem_impact: "{{ ((final_mem | float - baseline_mem | float) | round(2)) }}"
+        load_impact: "{{ ((final_load | float - baseline_load | float) | round(2)) }}"
+      when: not (pre_check_overloaded is defined and pre_check_overloaded)
+
+    - name: "[대상 서버] 영향 수준 판단"
+      set_fact:
+        impact_level: "{{ 'CRITICAL' if (cpu_impact | float > 10 or mem_impact | float > 10 or load_impact | float > 0.5) else 'MODERATE' if (cpu_impact | float > 5 or mem_impact | float > 5 or load_impact | float > 0.2) else 'MINIMAL' }}"
+      when: not (pre_check_overloaded is defined and pre_check_overloaded)
+
+    # ========== 결과 저장 (간소화) ==========
+    - name: 결과 JSON 저장 (간소화 버전)
       copy:
-        dest: "{{ check_result_file }}"
+        dest: "{{ playbook_dir }}/results/{{ inventory_hostname }}_{{ ansible_date_time.date }}.json"
         content: "{{ {
           'TIMESTAMP': ansible_date_time.iso8601,
           'HOSTNAME': inventory_hostname,
@@ -60,22 +191,182 @@
           'RESULTS': results
         } | to_nice_json(ensure_ascii=False) }}"
         mode: '0644'
-      become: yes
+      delegate_to: localhost
+      become: no
 
-    - name: 결과 JSON을 Ansible 서버로 가져오기
-      fetch:
-        src: "{{ check_result_file }}"
-        dest: "{{ playbook_dir }}/results/{{ inventory_hostname }}_{{ ansible_date_time.date }}.json"
-        flat: yes
-      become: yes
+    # ========== 최종 보고서 출력 ==========
+    - name: "[대상 서버] 점검 통계 계산"
+      set_fact:
+        completed_checks: "{{ results | selectattr('STATUS', 'ne', 'SKIPPED') | list | length }}"
+        skipped_checks: "{{ results | selectattr('STATUS', 'equalto', 'SKIPPED') | list | length }}"
+      when: not (pre_check_overloaded is defined and pre_check_overloaded)
 
-    - name: 점검 결과 요약 출력
+    - name: "[대상 서버] 점검 완료 보고서 (정상 완료)"
       debug:
-        msg: |
-          ========================================
-          점검 완료: {{ inventory_hostname }}
-          OS: {{ os_type }} {{ os_version }}
-          점검 항목 수: {{ results | length }}
-          로컬 결과: {{ playbook_dir }}/results/{{ inventory_hostname }}_{{ ansible_date_time.date }}.json
-          ========================================
-      become: no  # ← 추가
+        msg:
+          - "╔═══════════════════════════════════════════════════════════════╗"
+          - "║        OT 보안 점검 완료 (대상 서버 가용성 최우선 모드)        ║"
+          - "╠═══════════════════════════════════════════════════════════════╣"
+          - "║ 대상 서버: {{ inventory_hostname }}"
+          - "║ 환경: OT (Operational Technology)"
+          - "║ 긴급 중단 발생: {{ '예' if emergency_stopped else '아니오' }}"
+          - "║ 사전 부하 체크: 통과"
+          - "╠═══════════════════════════════════════════════════════════════╣"
+          - "║ 시스템 영향도 분석:"
+          - "║   점검 전 → 점검 후"
+          - "║   CPU: {{ baseline_cpu }}% → {{ final_cpu }}% ({{ '+' if cpu_impact | float > 0 else '' }}{{ cpu_impact }}%)"
+          - "║   MEM: {{ baseline_mem }}% → {{ final_mem }}% ({{ '+' if mem_impact | float > 0 else '' }}{{ mem_impact }}%)"
+          - "║   LOAD: {{ baseline_load }} → {{ final_load }} ({{ '+' if load_impact | float > 0 else '' }}{{ load_impact }})"
+          - "╠═══════════════════════════════════════════════════════════════╣"
+          - "║ 영향 수준: {{ impact_level }}"
+          - "║ 총 점검 항목: {{ results | length }}개"
+          - "║   - 완료: {{ completed_checks }}개"
+          - "║   - 스킵: {{ skipped_checks }}개"
+          - "║ 대상 서버 가용성: {{ '일부 손상됨 (긴급 중단)' if emergency_stopped else '100% 유지' }}"
+          - "╠═══════════════════════════════════════════════════════════════╣"
+          - "║ 결과 파일: results/{{ inventory_hostname }}_{{ ansible_date_time.date }}.json"
+          - "╚═══════════════════════════════════════════════════════════════╝"
+      when: not (pre_check_overloaded is defined and pre_check_overloaded)
+
+    - name: "[대상 서버] 점검 완료 보고서 (사전 체크 실패)"
+      debug:
+        msg:
+          - "╔═══════════════════════════════════════════════════════════════╗"
+          - "║        OT 보안 점검 완료 (대상 서버 가용성 최우선 모드)        ║"
+          - "╠═══════════════════════════════════════════════════════════════╣"
+          - "║ 대상 서버: {{ inventory_hostname }}"
+          - "║ 환경: OT (Operational Technology)"
+          - "║ 긴급 중단 발생: 예"
+          - "║ 사전 부하 체크: 실패 (고부하)"
+          - "╠═══════════════════════════════════════════════════════════════╣"
+          - "║ 초기 상태:"
+          - "║   CPU: {{ baseline_cpu }}% (임계치: {{ max_cpu_threshold }}%)"
+          - "║   MEM: {{ baseline_mem }}% (임계치: {{ max_memory_threshold }}%)"
+          - "║   LOAD: {{ baseline_load }} (임계치: {{ max_load_average }})"
+          - "╠═══════════════════════════════════════════════════════════════╣"
+          - "║ 총 점검 항목: 0개 (점검 미실행)"
+          - "║ 대상 서버 가용성: 보호됨 (점검 중단)"
+          - "╠═══════════════════════════════════════════════════════════════╣"
+          - "║ 결과 파일: results/{{ inventory_hostname }}_{{ ansible_date_time.date }}.json"
+          - "╚═══════════════════════════════════════════════════════════════╝"
+      when: pre_check_overloaded is defined and pre_check_overloaded
+
+    # ========== Slack 알림 (선택사항) ==========
+    - name: "[알림] Slack으로 사전 부하 체크 실패 알림 전송"
+      uri:
+        url: "{{ slack_webhook_url }}"
+        method: POST
+        body_format: json
+        body:
+          text: |
+            🚨 *OT 보안 점검 사전 체크 실패!*
+            
+            *대상 서버:* {{ inventory_hostname }}
+            *원인:* 점검 시작 전 시스템 부하 임계치 초과
+            
+            *현재 상태:*
+            • CPU: {{ baseline_cpu }}% (임계치: {{ max_cpu_threshold }}%)
+            • 메모리: {{ baseline_mem }}% (임계치: {{ max_memory_threshold }}%)
+            • Load: {{ baseline_load }} (임계치: {{ max_load_average }})
+            
+            *조치:* 점검 실행 안 함 - 대상 서버 보호 완료
+            *권장사항:* 시스템 부하 정상화 후 재시도
+        status_code: 200
+      delegate_to: localhost
+      when: 
+        - pre_check_overloaded is defined and pre_check_overloaded
+        - enable_slack_notification
+      become: no
+      ignore_errors: yes
+
+    - name: "[알림] Slack으로 긴급 중단 알림 전송"
+      uri:
+        url: "{{ slack_webhook_url }}"
+        method: POST
+        body_format: json
+        body:
+          text: |
+            🚨 *OT 보안 점검 긴급 중단!*
+            
+            *대상 서버:* {{ inventory_hostname }}
+            *원인:* 점검 중 시스템 부하 임계치 초과
+            
+            *점검 중단 시점:*
+            • 완료된 점검: {{ results | selectattr('STATUS', 'ne', 'SKIPPED') | list | length }}개
+            • 스킵된 점검: {{ results | selectattr('STATUS', 'equalto', 'SKIPPED') | list | length }}개
+            {% if emergency_trigger_state is defined %}• 중단된 점검: {{ emergency_trigger_state.CHECK_CODE }}{% endif %}
+            • 중단 사유: 실시간 모니터링 중 임계치 초과 감지
+            
+            *임계치 초과 상태:*
+            {% if emergency_trigger_state is defined %}
+            • CPU: {{ emergency_trigger_state.CPU }}% (임계치: {{ max_cpu_threshold }}%) {{ '❌ 초과' if emergency_trigger_state.CPU | float > max_cpu_threshold | float else '✅' }}
+            • 메모리: {{ emergency_trigger_state.MEM }}% (임계치: {{ max_memory_threshold }}%) {{ '❌ 초과' if emergency_trigger_state.MEM | float > max_memory_threshold | float else '✅' }}
+            • Load: {{ emergency_trigger_state.LOAD }} (임계치: {{ max_load_average }}) {{ '❌ 초과' if emergency_trigger_state.LOAD | float > max_load_average | float else '✅' }}
+            {% else %}
+            • 상태 정보 없음
+            {% endif %}
+            
+            *조치:* 점검 자동 중단 - 대상 서버 보호 완료
+        status_code: 200
+      delegate_to: localhost
+      when: 
+        - emergency_stopped
+        - not (pre_check_overloaded is defined and pre_check_overloaded)
+        - enable_slack_notification
+      become: no
+      ignore_errors: yes
+
+    - name: "[알림] Slack으로 점검 완료 알림 전송"
+      uri:
+        url: "{{ slack_webhook_url }}"
+        method: POST
+        body_format: json
+        body:
+          text: |
+            ✅ *OT 보안 점검 완료*
+            
+            *대상 서버:* {{ inventory_hostname }}
+            *점검 항목:* {{ results | length }}개
+            *영향 수준:* {{ impact_level }}
+            
+            *시스템 영향도:*
+            • CPU: {{ baseline_cpu }}% → {{ final_cpu }}% ({{ cpu_impact }}%)
+            • 메모리: {{ baseline_mem }}% → {{ final_mem }}% ({{ mem_impact }}%)
+            • Load: {{ baseline_load }} → {{ final_load }} ({{ load_impact }})
+            
+            *가용성:* {{ '✅ 100% 유지' if not emergency_stopped else '⚠️ 손상됨' }}
+        status_code: 200
+      delegate_to: localhost
+      when: 
+        - not emergency_stopped
+        - enable_slack_notification
+        - impact_level != 'CRITICAL'
+      become: no
+      ignore_errors: yes
+
+    - name: "[알림] Slack으로 CRITICAL 영향 경고 전송"
+      uri:
+        url: "{{ slack_webhook_url }}"
+        method: POST
+        body_format: json
+        body:
+          text: |
+            ⚠️ *OT 보안 점검 완료 - 높은 시스템 영향 감지*
+            
+            *대상 서버:* {{ inventory_hostname }}
+            *영향 수준:* 🔴 CRITICAL
+            
+            *시스템 영향도:*
+            • CPU 증가: +{{ cpu_impact }}%
+            • 메모리 증가: +{{ mem_impact }}%
+            • Load 증가: +{{ load_impact }}
+            
+            *권장 조치:* 대상 서버 모니터링 강화 필요
+        status_code: 200
+      delegate_to: localhost
+      when: 
+        - not emergency_stopped
+        - enable_slack_notification
+        - impact_level == 'CRITICAL'
+      become: no
+      ignore_errors: yes
