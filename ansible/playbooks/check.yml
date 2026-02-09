@@ -71,12 +71,12 @@
       failed_when: false
       become: yes
 
-    # ========== ★★★ 핵심 수정: 명시적 타입 변환 ★★★ ==========
+    # ========== ★★★ 핵심 수정: 안전한 파싱 및 타입 변환 ★★★ ==========
     - name: "[대상 서버] 기준선 시스템 상태 파싱 및 타입 변환"
       set_fact:
-        baseline_cpu: "{{ (baseline_system.stdout_lines | select('match', '^CPU:') | first | regex_replace('^CPU:', '') | trim | float) }}"
-        baseline_mem: "{{ (baseline_system.stdout_lines | select('match', '^MEM:') | first | regex_replace('^MEM:', '') | trim | float) }}"
-        baseline_load: "{{ (baseline_system.stdout_lines | select('match', '^LOAD:') | first | regex_replace('^LOAD:', '') | trim | float) }}"
+        baseline_cpu: "{{ (baseline_system.stdout_lines | select('match', '^CPU:') | list | first | default('CPU:0.0') | regex_replace('^CPU:', '') | trim | float) }}"
+        baseline_mem: "{{ (baseline_system.stdout_lines | select('match', '^MEM:') | list | first | default('MEM:0.0') | regex_replace('^MEM:', '') | trim | float) }}"
+        baseline_load: "{{ (baseline_system.stdout_lines | select('match', '^LOAD:') | list | first | default('LOAD:0.0') | regex_replace('^LOAD:', '') | trim | float) }}"
 
     - name: "[대상 서버] 기준선 시스템 상태 출력"
       debug:
@@ -161,9 +161,9 @@
 
     - name: "[대상 서버] 최종 시스템 상태 파싱 및 타입 변환"
       set_fact:
-        final_cpu: "{{ (final_system.stdout_lines | select('match', '^CPU:') | first | regex_replace('^CPU:', '') | trim | float) }}"
-        final_mem: "{{ (final_system.stdout_lines | select('match', '^MEM:') | first | regex_replace('^MEM:', '') | trim | float) }}"
-        final_load: "{{ (final_system.stdout_lines | select('match', '^LOAD:') | first | regex_replace('^LOAD:', '') | trim | float) }}"
+        final_cpu: "{{ (final_system.stdout_lines | select('match', '^CPU:') | list | first | default('CPU:0.0') | regex_replace('^CPU:', '') | trim | float) }}"
+        final_mem: "{{ (final_system.stdout_lines | select('match', '^MEM:') | list | first | default('MEM:0.0') | regex_replace('^MEM:', '') | trim | float) }}"
+        final_load: "{{ (final_system.stdout_lines | select('match', '^LOAD:') | list | first | default('LOAD:0.0') | regex_replace('^LOAD:', '') | trim | float) }}"
       when: not (pre_check_overloaded is defined and pre_check_overloaded)
 
     - name: "[대상 서버] 점검 영향도 계산"
