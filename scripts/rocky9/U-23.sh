@@ -12,39 +12,45 @@
 
 status="수동 확인 필요"
 current_state=""
+RESULT_FILE="/tmp/u23_suid_sgid_result.txt"
+MAX_SHOW=15
 
-# 1. SUID/SGID 파일 검색
-result_text=$(find / -user root -type f \( -perm -04000 -o -perm -02000 \) -xdev -print 2>/dev/null)
+# SUID/SGID/Sticky 파일 검색
+find / -xdev -type f \( -perm -04000 -o -perm -02000 -o -perm -01000 \) \
+    -user root 2>/dev/null > "$RESULT_FILE"
 
-# 2. 결과 분석
 # 파일 개수 확인
-if [ -z "$result_text" ]; then
-    # 검색 결과가 비어있는 경우
-    count=0
-else
-    # 검색 결과가 있는 경우 라인 수(개수) 카운트
-    # 변수 내용을 echo로 출력하여 wc -l로 전달
-    count=$(echo "$result_text" | wc -l)
-fi
+count=$(wc -l < "$RESULT_FILE")
 
-# 주요 위험 파일(예: 쉘, 편집기, 임시폴더 내 파일) 퀵 스캔
-# 해킹 시 주로 사용되는 패턴 검색
+# 주요 위험 파일 패턴
 dangerous_patterns="/tmp/|/var/tmp/|/vi$|/vim$|/sh$|/bash$|/csh$|/ksh$"
+# 위험 패턴 중 하나라도 포함된 경우 취약로 판단
 detected_danger=$(grep -E "$dangerous_patterns" "$RESULT_FILE" | head -1)
 
-if [ -n "$detected_danger" ]; then
-    # 명백히 위험한 파일이 발견된 경우
-    status="취약"
-    current_state="위험한 SUID 파일 발견: $detected_danger 등 (상세: $RESULT_FILE)"
-elif [ "$count" -gt 0 ]; then
-    # 파일은 있지만 명백한 위험 패턴이 없는 경우 -> 관리자 확인 필요
-    status="수동 확인 필요"
-    current_state="SUID/SGID 설정 파일 ${count}개 발견. 목록($RESULT_FILE) 검토 요망"
-else
-    # 이론상 0개일 수는 없지만 로직상 처리
+# 결과 분석
+if [ "$count" -eq 0 ]; then
     status="양호"
     current_state="SUID/SGID 설정 파일 없음"
+
+elif [ -n "$detected_danger" ]; then
+    status="취약"
+    current_state="위험한 SUID/SGID 설정 파일 발견: $detected_danger"
+
+else
+    status="수동 확인 필요"
+
+    if [ "$count" -le "$MAX_SHOW" ]; then
+        file_list=$(sed 's/^/ - /' "$RESULT_FILE" | tr '\n' '; ')
+        current_state="SUID/SGID/Sticky 설정 파일 ${count}개 발견: ${file_list}"
+    else
+        shown_list=$(head -n "$MAX_SHOW" "$RESULT_FILE" | sed 's/^/ - /' | tr '\n' '; ')
+        remain=$((count - MAX_SHOW))
+        current_state="SUID/SGID/Sticky 설정 파일 ${count}개 발견: ${shown_list} ... 외 ${remain}개"
+    fi
 fi
+
+# 결과 분석이 끝난 직후, 변수에 값이 할당되었으므로 즉시 삭제
+[ -f "$RESULT_FILE" ] && rm -f "$RESULT_FILE"
 
 # 결과 출력
 printf "%s\n%s\n" "$status" "$current_state"
