@@ -15,7 +15,7 @@ STATUS="양호"
 CURRENT_STATE="모든 사용자 환경변수 파일의 소유권 및 권한 설정이 양호함"
 
 # 점검 대상 파일 패턴
-ENV_FILES=(".profile" ".bashrc" ".bash_profile" ".bash_logut" ".bash_history" ".kshrc" ".cshrc" ".login")
+ENV_FILES=(".profile" ".bashrc" ".bash_profile" ".bash_logout" ".kshrc" ".cshrc" ".login")
 
 # 취약한 파일을 담을 변수
 VULN_LIST=""
@@ -23,54 +23,76 @@ VULN_COUNT=0
 
 # 1. /etc/passwd를 통해 실제 사용자 홈 디렉터리 순회
 # 시스템 계정(UID 1000 미만, root 제외)은 일반적으로 무시하거나 필요 시 포함
-while IFS=: read -r user x uid gid comment home shell; do
-    # UID 1000 이상인 일반 사용자와 root 계정만 점검 (시스템 성격에 따라 조절 가능)
-    if [ "$uid" -ge 1000 ] || [ "$uid" -eq 0 ]; then
-        if [ -d "$home" ]; then
-            for env_file in "${ENV_FILES[@]}"; do
-                FILE_PATH="$home/$env_file"
-                if [ -f "$FILE_PATH" ]; then
-                    # 파일의 소유자(UID), 그룹 권한, 타인 권한 확인
-                    # %u: 소유자 UID, %A: 권한(문자열), %U: 소유자명
-                    OWNER_NAME=$(stat -c "%U" "$FILE_PATH")
-                    PERM_STR=$(stat -c "%A" "$FILE_PATH") # 예: -rw-r--r--
-                    
-                    # 취약 조건 판단:
-                    # 1. 소유자가 root나 본인이 아닌 경우
-                    # 2. 그룹(5~7번째) 또는 타인(8~10번째)에게 쓰기(w) 권한이 있는 경우
-                    GROUP_WRITE=$(echo "$PERM_STR" | cut -c 6)
-                    OTHER_WRITE=$(echo "$PERM_STR" | cut -c 9)
+while IFS=: read -r user _ uid _ _ home shell; do
 
-                    IS_VULN=false
-                    if [ "$OWNER_NAME" != "root" ] && [ "$OWNER_NAME" != "$user" ]; then
-                        IS_VULN=true
-                    fi
-                    if [ "$GROUP_WRITE" = "w" ] || [ "$OTHER_WRITE" = "w" ]; then
-                        IS_VULN=true
-                    fi
+  # 로그인 불가능 계정 제외
+  if [[ "$shell" == */nologin || "$shell" == */false ]]; then
+    continue
+  fi
 
-                    if [ "$IS_VULN" = true ]; then
-                        ((VULN_COUNT++))
-                        VULN_LIST+="$FILE_PATH($OWNER_NAME/$PERM_STR) "
-                    fi
-                fi
-            done
+  # 홈 디렉터리 존재 여부 확인
+  if [ ! -d "$home" ]; then
+    continue
+  fi
+
+  for env_file in "${ENV_FILES[@]}"; do
+    FILE_PATH="$home/$env_file"
+
+    if [ -f "$FILE_PATH" ]; then
+
+      OWNER=$(stat -c "%U" "$FILE_PATH" 2>/dev/null)
+      PERM=$(stat -c "%a" "$FILE_PATH" 2>/dev/null)
+
+      # stat 실패 시 skip
+      [[ -z "$OWNER" || -z "$PERM" ]] && continue
+
+      IS_VULN=false
+
+      # ------------------------------------------------------------
+      # [1] 소유자 점검
+      # ------------------------------------------------------------
+      if [[ "$OWNER" != "root" && "$OWNER" != "$user" ]]; then
+        IS_VULN=true
+      fi
+
+      # ------------------------------------------------------------
+      # [2] 권한 점검 (QA 포인트 4 반영)
+      # → 문자열(-rw-r--r--) 대신 숫자 권한 기반 비트 연산
+      # ------------------------------------------------------------
+      G_PERM=$(( (PERM / 10) % 10 ))
+      O_PERM=$(( PERM % 10 ))
+
+      if (( G_PERM & 2 )) || (( O_PERM & 2 )); then
+        IS_VULN=true
+      fi
+
+      # ------------------------------------------------------------
+      # 취약 항목 기록
+      # ------------------------------------------------------------
+      if [ "$IS_VULN" = true ]; then
+        ((VULN_COUNT++))
+        # JSON 파싱 안정성을 위해 한 개만 샘플로 저장
+        if [ -z "$VULN_SAMPLE" ]; then
+          VULN_SAMPLE="$FILE_PATH"
         fi
+      fi
+
     fi
+  done
+
 done < /etc/passwd
 
 # 2. 결과 분석
 if [ "$VULN_COUNT" -gt 0 ]; then
-    STATUS="취약"
-    SAMPLE=$(echo "$VULN_LIST" | awk '{print $1}')
-    if [ "$VULN_COUNT" -gt 1 ]; then
-        CURRENT_STATE="환경변수 파일 ${VULN_COUNT}개 설정 미흡 (${SAMPLE} 등...)"
-    else
-        CURRENT_STATE="환경변수 파일 설정 미흡 (${SAMPLE})"
-    fi
+  STATUS="취약"
+  if [ "$VULN_COUNT" -gt 1 ]; then
+    CURRENT_STATE="환경변수 파일 ${VULN_COUNT}개 설정 미흡 (${VULN_SAMPLE} 등)"
+  else
+    CURRENT_STATE="환경변수 파일 설정 미흡 (${VULN_SAMPLE})"
+  fi
 else
-    STATUS="양호"
-    CURRENT_STATE="모든 사용자 환경변수 파일의 소유권 및 권한 설정이 양호함"
+  STATUS="양호"
+  CURRENT_STATE="모든 사용자 환경변수 파일의 소유권 및 권한 설정이 양호함"
 fi
 
 # -----------------------------
