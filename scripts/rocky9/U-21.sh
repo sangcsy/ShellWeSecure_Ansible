@@ -23,10 +23,17 @@ for file in "${TARGET_FILES[@]}"; do
     ((checked_files++))
     
     # 소유자 확인
-    owner=$(stat -c "%U" "$file")
-    
+    owner=$(stat -c "%U" "$file" 2>/dev/null)
     # 권한 확인
-    raw_perm=$(stat -c "%a" "$file")
+    raw_perm=$(stat -c "%a" "$file" 2>/dev/null)
+
+    if [[ -z "$owner" || -z "$raw_perm" ]]; then
+        status="점검 불가"
+        current_state="stat 실패(${file} 메타정보 확인 불가)"
+        printf "%s\n%s\n" "$status" "$current_state"
+        exit 0
+    fi
+
     perm=$(printf "%04d" "$raw_perm")
 
     # 권한 문자열 분리 (Bash 슬라이싱)
