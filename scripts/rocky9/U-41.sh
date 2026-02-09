@@ -7,84 +7,90 @@
 # 판단 기준:
 #   양호: automountd(autofs) 서비스가 비활성화(또는 미설치)된 경우
 #   취약: automountd(autofs) 서비스가 활성화(또는 자동 시작 설정)된 경우
-# 위험도: 상
 ################################################################################
 
 status="양호"
-current_state="automountd(autofs) 미사용(미설치/비활성화)로 판단"
-
-svc="autofs"
-pkg="autofs"
-
-installed="unknown"
-active="unknown"
-enabled="unknown"
+current_state=""
 
 # --------------------------------------------------
-# 1) 패키지 설치 여부 확인 (Rocky9: rpm 기반)
+# 1) 서비스 활성화 여부 확인 (우선순위 높음)
 # --------------------------------------------------
-# rpm 조회가 가능하면 autofs 패키지 설치 여부를 판단
-if command -v rpm >/dev/null 2>&1; then
-  if rpm -q "$pkg" >/dev/null 2>&1; then
-    installed="yes"
-  else
-    installed="no"
-  fi
-else
-  # if: rpm이 없으면 설치 여부 판단이 어려우므로 수동 확인 필요
-  installed="unknown"
-fi
+service_running=false
+service_enabled=false
+found_service=""
 
-# --------------------------------------------------
-# 2) 서비스 활성/자동시작 여부 확인 (systemd)
-# --------------------------------------------------
-# systemctl이 있으면 active/enabled 상태를 확인
 if command -v systemctl >/dev/null 2>&1; then
-  if systemctl is-active --quiet "${svc}.service" 2>/dev/null; then
-    active="yes"
-  else
-    active="no"
-  fi
+  # autofs 및 automount 서비스명 모두 확인
+  for svc in autofs automount; do
+    # 실행 중인지 확인
+    if systemctl is-active --quiet "${svc}.service" 2>/dev/null; then
+      service_running=true
+      found_service="${svc}.service"
+      break
+    fi
+    
+    # 자동시작 설정되어 있는지 확인
+    if systemctl is-enabled --quiet "${svc}.service" 2>/dev/null; then
+      service_enabled=true
+      found_service="${svc}.service"
+      break
+    fi
+  done
+fi
 
-  # if: enabled(부팅 자동시작) 상태면 사용 중일 가능성이 높음
-  if systemctl is-enabled --quiet "${svc}.service" 2>/dev/null; then
-    enabled="yes"
-  else
-    enabled="no"
+# systemctl 없는 경우 프로세스 확인
+if [[ "$service_running" == false ]] && ! command -v systemctl >/dev/null 2>&1; then
+  # automount 관련 프로세스 확인 (grep 자기 자신 제외)
+  auto_procs=$(ps -eo comm,args 2>/dev/null | grep -v grep | grep -E 'automount|autofs' | wc -l)
+  if (( auto_procs > 0 )); then
+    service_running=true
+    found_service="automount process"
   fi
-else
-  # if: systemctl이 없으면 서비스 상태 확인이 어려우므로 수동 확인 필요
-  active="unknown"
-  enabled="unknown"
 fi
 
 # --------------------------------------------------
-# 3) 최종 판정 로직
+# 2) 최종 판정
 # --------------------------------------------------
-# 설치 여부조차 판단이 불가능하면 수동 확인 필요
-if [[ "$installed" == "unknown" || "$active" == "unknown" || "$enabled" == "unknown" ]]; then
-  status="수동 확인 필요"
-  current_state="autofs 설치/서비스 상태 자동 판별 불가(rpm/systemctl 확인 필요)"
-
-# autofs가 설치되어 있고 서비스가 active면 취약
-elif [[ "$installed" == "yes" && "$active" == "yes" ]]; then
+# 서비스가 실행 중이면 취약
+if [[ "$service_running" == true ]]; then
   status="취약"
-  current_state="autofs 설치됨 + 서비스 활성: ${svc}.service active"
+  current_state="automountd 서비스 실행 중 (${found_service})"
+  printf "%s\n%s\n" "$status" "$current_state"
+  exit 0
+fi
 
-# autofs가 설치되어 있고 enabled(자동시작)이면 취약
-elif [[ "$installed" == "yes" && "$enabled" == "yes" ]]; then
+# 자동시작이 설정되어 있으면 취약
+if [[ "$service_enabled" == true ]]; then
   status="취약"
-  current_state="autofs 설치됨 + 자동시작 설정: ${svc}.service enabled"
+  current_state="automountd 자동시작 설정됨 (${found_service})"
+  printf "%s\n%s\n" "$status" "$current_state"
+  exit 0
+fi
 
-# autofs 미설치면 양호
-elif [[ "$installed" == "no" ]]; then
+# --------------------------------------------------
+# 3) 패키지 설치 여부 확인 (참고 정보)
+# --------------------------------------------------
+package_installed=false
+
+if command -v rpm >/dev/null 2>&1; then
+  if rpm -q autofs >/dev/null 2>&1; then
+    package_installed=true
+  fi
+elif command -v dpkg >/dev/null 2>&1; then
+  if dpkg -l autofs 2>/dev/null | grep -q '^ii'; then
+    package_installed=true
+  fi
+fi
+
+# --------------------------------------------------
+# 4) 양호 판정 (서비스 비활성화 상태)
+# --------------------------------------------------
+if [[ "$package_installed" == true ]]; then
+  status="양호"
+  current_state="autofs 설치되어 있으나 서비스 비활성화됨"
+else
   status="양호"
   current_state="autofs 미설치"
-
-# else: 설치되어 있지만 active도 아니고 enabled도 아님(비활성화) -> 양호
-else
-  status="양호"
-  current_state="autofs 설치됨(비활성): active=no, enabled=no"
 fi
 
 printf "%s\n%s\n" "$status" "$current_state"
