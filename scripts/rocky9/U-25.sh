@@ -30,7 +30,9 @@ done
 
 # 파일을 생성하지 않고 변수에 결과 저장 (메모리 처리)
 # 결과가 너무 많을 경우를 대비해 변수에 담음
-FIND_RESULTS=$(find / \( $FIND_EXCLUDE \) -prune -o -xdev -type f -perm -2 -exec ls -l {} \; 2>/dev/null)
+# 파일명 깨짐 방지를 위해 find 결과를 그대로 변수에 저장
+FIND_RESULTS=$(find / \( $FIND_EXCLUDE \) -prune -o \
+    -xdev -type f -perm -0002 -print 2>/dev/null)
 
 # 2. 결과 분석
 if [ -n "$FIND_RESULTS" ]; then
@@ -40,12 +42,12 @@ else
 fi
 
 if [ "$FIND_COUNT" -gt 0 ]; then
-    STATUS="취약"
-    # ls -l 결과에서 9번째 필드(파일명) 추출
-    SAMPLE_FILE=$(echo "$FIND_RESULTS" | head -n 1 | awk '{print $9}')
-    
+    STATUS="수동 확인 필요"
+    # 파일명 파싱 대신 find 결과 그대로 사용
+    SAMPLE_FILE=$(echo "$FIND_RESULTS" | head -n 1)
+
     if [ "$FIND_COUNT" -gt 1 ]; then
-        CURRENT_STATE="World Writable 파일 ${FIND_COUNT}개 발견 (${SAMPLE_FILE} 등...)"
+        CURRENT_STATE="World Writable 파일 ${FIND_COUNT}개 발견 (${SAMPLE_FILE} 등)"
     else
         CURRENT_STATE="World Writable 파일 ${FIND_COUNT}개 발견 (${SAMPLE_FILE})"
     fi
