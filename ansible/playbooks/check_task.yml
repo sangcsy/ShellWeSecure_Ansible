@@ -1,36 +1,158 @@
 ---
-- name: 로컬 스크립트 파일 존재 확인
-  stat:
-    path: "{{ local_script_dir }}/{{ code }}.sh"
-  delegate_to: localhost
-  register: script_stat
-  become: no
-  vars:
-    ansible_become: no
+# ========== 대상 서버 실시간 모니터링 ==========
 
-- name: 스크립트를 대상 서버로 복사 및 실행
-  script:
-    cmd: "{{ local_script_dir }}/{{ code }}.sh"
-    executable: /bin/bash
-  register: script_output
+- name: "[점검 전] 대상 서버 현재 부하 확인 ({{ code }})"
+  shell: |
+    #!/bin/bash
+    # CPU: 2초 평균 (빠른 체크)
+    CPU=$(awk '{u=$2+$4; t=$2+$4+$5; if (NR==1){u1=u; t1=t;} else print ($2+$4-u1) * 100 / (t-t1) }' \
+          <(grep 'cpu ' /proc/stat) <(sleep 1;grep 'cpu ' /proc/stat) | awk '{printf "%.1f", $1}')
+    # 메모리
+    MEM=$(free | grep Mem | awk '{printf "%.1f", $3/$2 * 100.0}')
+    # Load Average (1분)
+    LOAD=$(cat /proc/loadavg | awk '{print $1}')
+    echo "CPU:$CPU"
+    echo "MEM:$MEM"
+    echo "LOAD:$LOAD"
+  register: pre_check_system
   changed_when: false
   failed_when: false
-  when: script_stat.stat.exists
   become: yes
 
-- name: 출력 라인 안전하게 파싱
+# ========== ★★★ 핵심 수정: 명시적 타입 변환 ★★★ ==========
+- name: "[점검 전] 부하 상태 파싱 및 타입 변환"
   set_fact:
-    parsed_lines: "{{ script_output.stdout.split('\n') | select('string') | map('trim') | select | list }}"
-  when: 
-    - script_stat.stat.exists
-    - script_output.stdout is defined
-  become: no
+    pre_cpu: "{{ (pre_check_system.stdout_lines | select('match', '^CPU:') | first | regex_replace('^CPU:', '') | trim | float) }}"
+    pre_mem: "{{ (pre_check_system.stdout_lines | select('match', '^MEM:') | first | regex_replace('^MEM:', '') | trim | float) }}"
+    pre_load: "{{ (pre_check_system.stdout_lines | select('match', '^LOAD:') | first | regex_replace('^LOAD:', '') | trim | float) }}"
 
-- name: 점검 결과 수집
-  set_fact:
-    results: "{{ results + [ {
-      'CHECK_CODE': code,
-      'STATUS': (parsed_lines[0] | default('CHECK_FAIL')) if (script_stat.stat.exists and parsed_lines is defined) else 'SCRIPT_NOT_FOUND',
-      'CURRENT_STATE': (parsed_lines[1] | default('N/A')) if (script_stat.stat.exists and parsed_lines is defined and parsed_lines | length > 1) else ('N/A' if script_stat.stat.exists else 'Script file does not exist')
-    } ] }}"
-  become: no
+# ========== 긴급 중단 체크 ==========
+- name: "[긴급 중단] 대상 서버 부하 임계치 초과 확인"
+  block:
+    - name: 임계치 초과 감지
+      debug:
+        msg:
+          - "⚠️  경고: 대상 서버 부하 임계치 초과!"
+          - "현재 상태: CPU {{ pre_cpu }}%, MEM {{ pre_mem }}%, LOAD {{ pre_load }}"
+          - "점검 {{ code }}를 건너뜁니다."
+      when: >
+        pre_cpu | float > max_cpu_threshold | float or
+        pre_mem | float > max_memory_threshold | float or
+        pre_load | float > max_load_average | float
+
+    - name: 긴급 중단 플래그 설정
+      set_fact:
+        emergency_stopped: true
+        emergency_trigger_state:
+          CPU: "{{ pre_cpu }}"
+          MEM: "{{ pre_mem }}"
+          LOAD: "{{ pre_load }}"
+          CHECK_CODE: "{{ code }}"
+      when: >
+        emergency_stop and (
+        pre_cpu | float > max_cpu_threshold | float or
+        pre_mem | float > max_memory_threshold | float or
+        pre_load | float > max_load_average | float
+        )
+
+    - name: 점검 스킵 (부하 높음) - 간소화된 결과
+      set_fact:
+        results: "{{ results + [ {
+          'CHECK_CODE': code,
+          'STATUS': 'SKIPPED',
+          'CURRENT_STATE': 'Target server overloaded - check skipped for availability protection'
+        } ] }}"
+      when: >
+        pre_cpu | float > max_cpu_threshold | float or
+        pre_mem | float > max_memory_threshold | float or
+        pre_load | float > max_load_average | float
+
+  when: emergency_stop
+
+# ========== 정상 점검 진행 ==========
+- name: "[점검 실행] {{ code }} 스크립트 실행"
+  block:
+    - name: 로컬 스크립트 파일 존재 확인
+      stat:
+        path: "{{ local_script_dir }}/{{ code }}.sh"
+      delegate_to: localhost
+      register: script_stat
+      become: no
+      vars:
+        ansible_become: no
+
+    - name: 스크립트 실행 (nice/ionice 적용)
+      script:
+        cmd: "{{ local_script_dir }}/{{ code }}.sh"
+        executable: /bin/bash
+      register: script_output
+      changed_when: false
+      failed_when: false
+      when: script_stat.stat.exists
+      become: yes
+      environment:
+        NICE_LEVEL: "{{ script_nice_level }}"
+
+    # 점검 후 부하 확인
+    - name: "[점검 후] 대상 서버 부하 확인"
+      shell: |
+        #!/bin/bash
+        # CPU: 2초 평균
+        CPU=$(awk '{u=$2+$4; t=$2+$4+$5; if (NR==1){u1=u; t1=t;} else print ($2+$4-u1) * 100 / (t-t1) }' \
+              <(grep 'cpu ' /proc/stat) <(sleep 1;grep 'cpu ' /proc/stat) | awk '{printf "%.1f", $1}')
+        # 메모리
+        MEM=$(free | grep Mem | awk '{printf "%.1f", $3/$2 * 100.0}')
+        # Load Average (1분)
+        LOAD=$(cat /proc/loadavg | awk '{print $1}')
+        echo "CPU:$CPU"
+        echo "MEM:$MEM"
+        echo "LOAD:$LOAD"
+      register: post_check_system
+      changed_when: false
+      failed_when: false
+      become: yes
+
+    - name: "[점검 후] 부하 상태 파싱 및 타입 변환"
+      set_fact:
+        post_cpu: "{{ (post_check_system.stdout_lines | select('match', '^CPU:') | first | regex_replace('^CPU:', '') | trim | float) }}"
+        post_mem: "{{ (post_check_system.stdout_lines | select('match', '^MEM:') | first | regex_replace('^MEM:', '') | trim | float) }}"
+        post_load: "{{ (post_check_system.stdout_lines | select('match', '^LOAD:') | first | regex_replace('^LOAD:', '') | trim | float) }}"
+
+    # 모니터링 이력 기록 (Slack 알림용)
+    - name: 시스템 모니터링 이력 기록
+      set_fact:
+        system_monitoring: "{{ system_monitoring + [ {
+          'CHECK_CODE': code,
+          'TIMESTAMP': ansible_date_time.iso8601,
+          'BEFORE': {'CPU': pre_cpu, 'MEM': pre_mem, 'LOAD': pre_load},
+          'AFTER': {'CPU': post_cpu, 'MEM': post_mem, 'LOAD': post_load},
+          'DELTA': {
+            'CPU': ((post_cpu | float - pre_cpu | float) | round(2)),
+            'MEM': ((post_mem | float - pre_mem | float) | round(2)),
+            'LOAD': ((post_load | float - pre_load | float) | round(2))
+          }
+        } ] }}"
+
+    # 출력 파싱
+    - name: 출력 라인 파싱
+      set_fact:
+        output_lines: "{{ script_output.stdout.split('\n') | select('string') | map('trim') | select | list }}"
+      when: 
+        - script_stat.stat.exists
+        - script_output.stdout is defined
+
+    # 결과 수집 (간소화)
+    - name: 점검 결과 수집 (간소화 버전)
+      set_fact:
+        results: "{{ results + [ {
+          'CHECK_CODE': code,
+          'STATUS': (output_lines[0] | default('CHECK_FAIL')) if (script_stat.stat.exists and output_lines is defined) else 'SCRIPT_NOT_FOUND',
+          'CURRENT_STATE': (output_lines[1] | default('N/A')) if (script_stat.stat.exists and output_lines is defined and output_lines | length > 1) else ('N/A' if script_stat.stat.exists else 'Script file does not exist')
+        } ] }}"
+
+  when: >
+    not emergency_stopped and (
+    pre_cpu | float <= max_cpu_threshold | float and
+    pre_mem | float <= max_memory_threshold | float and
+    pre_load | float <= max_load_average | float
+    )
