@@ -33,14 +33,6 @@ GROUP_FILE="/etc/group"
 SU_BIN="/usr/bin/su"
 [[ -f "$SU_BIN" ]] || SU_BIN="/bin/su"
 
-# root 권한(정책상 sudo 실행 전제)
-if [[ $EUID -ne 0 ]]; then
-  status="점검 불가"
-  current_state="root 권한 필요(sudo로 실행)"
-  printf "%s\n%s\n" "$status" "$current_state"
-  exit 0
-fi
-
 # su 바이너리 존재 확인
 if [[ ! -f "$SU_BIN" ]]; then
   status="수동 확인 필요"
