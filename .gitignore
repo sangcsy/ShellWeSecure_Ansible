@@ -1,1 +1,5 @@
-./tools/.env
+# IP 설정 파일 제외
+tools/.env
+
+# 결과 파일 제외
+docs/results/*.json

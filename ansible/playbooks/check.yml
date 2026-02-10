@@ -17,7 +17,7 @@
     
     # Slack 알림 설정 (선택사항)
     slack_webhook_url: "SLACK_WEBHOOK_URL_REMOVED"
-    enable_slack_notification: true  # true로 변경하면 Slack 알림 활성화
+    enable_slack_notification: false  # true로 변경하면 Slack 알림 활성화
     # ======================================
 
   tasks:
@@ -181,7 +181,7 @@
     # ========== 결과 저장 (간소화) ==========
     - name: 결과 JSON 저장 (간소화 버전)
       copy:
-        dest: "{{ playbook_dir }}/results/{{ inventory_hostname }}_{{ ansible_date_time.date }}.json"
+        dest: "{{ lookup('env', 'RESULT_PATH') }}/{{ inventory_hostname }}_{{ ansible_date_time.date }}.json"
         content: "{{ {
           'TIMESTAMP': ansible_date_time.iso8601,
           'HOSTNAME': inventory_hostname,
@@ -224,7 +224,7 @@
           - "║   - 스킵: {{ skipped_checks }}개"
           - "║ 대상 서버 가용성: {{ '일부 손상됨 (긴급 중단)' if emergency_stopped else '100% 유지' }}"
           - "╠═══════════════════════════════════════════════════════════════╣"
-          - "║ 결과 파일: results/{{ inventory_hostname }}_{{ ansible_date_time.date }}.json"
+          - "║ 결과 파일: {{ lookup('env', 'RESULT_PATH') }}/{{ inventory_hostname }}_{{ ansible_date_time.date }}.json"
           - "╚═══════════════════════════════════════════════════════════════╝"
       when: not (pre_check_overloaded is defined and pre_check_overloaded)
 
