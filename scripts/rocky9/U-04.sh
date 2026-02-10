@@ -21,13 +21,6 @@ current_state="비밀번호 파일 보호 상태 확인"
 PASSWD_FILE="/etc/passwd"
 SHADOW_FILE="/etc/shadow"
 
-# root 권한 필요(정책상 sudo 실행 전제)
-if [[ $EUID -ne 0 ]]; then
-  status="점검 불가"
-  current_state="root 권한 필요(sudo로 실행)"
-  printf "%s\n%s\n" "$status" "$current_state"
-  exit 0
-fi
 
 # 1) /etc/passwd 존재 확인
 if [[ ! -f "$PASSWD_FILE" ]]; then

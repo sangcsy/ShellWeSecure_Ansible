@@ -29,12 +29,6 @@ PAM_FILES=(
   "/etc/pam.d/system-auth-ac"
 )
 
-if [[ $EUID -ne 0 ]]; then
-  status="점검 불가"
-  current_state="root 권한 필요(sudo로 실행)"
-  printf "%s\n%s\n" "$status" "$current_state"
-  exit 0
-fi
 
 is_int() { [[ "$1" =~ ^-?[0-9]+$ ]]; }
 

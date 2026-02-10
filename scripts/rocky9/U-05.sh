@@ -19,14 +19,6 @@ current_state="UID=0 계정 점검"
 
 PASSWD_FILE="/etc/passwd"
 
-# root 권한 필요
-if [[ $EUID -ne 0 ]]; then
-  status="점검 불가"
-  current_state="root 권한 필요(sudo로 실행)"
-  printf "%s\n%s\n" "$status" "$current_state"
-  exit 0
-fi
-
 # passwd 파일 확인
 if [[ ! -f "$PASSWD_FILE" ]]; then
   status="수동 확인 필요"
