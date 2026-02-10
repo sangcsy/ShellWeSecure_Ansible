@@ -1,0 +1,51 @@
+from pydantic import BaseModel
+from typing import List
+from enum import Enum
+
+# --- Enums (PDF의 Enum 정의 반영) ---
+class HomeStatus(str, Enum):
+    COMPLETED = "완료"
+    IN_PROGRESS = "진행중"
+    FAILED = "실패"
+
+class Severity(str, Enum):
+    CRITICAL = "critical"
+    HIGH = "high"
+    MEDIUM = "medium"
+    LOW = "low"
+
+class VulnStatus(str, Enum):
+    SAFE = "양호"
+    VULNERABLE = "취약"
+    MANUAL_CHECK = "수동 확인 필요"
+    IMPOSSIBLE = "점검 불가"
+
+# --- Home Schema (페이지 1) ---
+class HistorySummary(BaseModel):
+    total: int
+    vulnerable: int
+    critical: int
+
+class HistoryItem(BaseModel):
+    historyId: str
+    serverId: str
+    serverName: str
+    startedAt: str
+    durationSec: int
+    status: HomeStatus
+    summary: HistorySummary
+
+# --- Dashboard Schema (페이지 1, 2) ---
+class Vulnerability(BaseModel):
+    id: str
+    code: str
+    title: str
+    severity: Severity
+    category: str
+    status: VulnStatus
+    discoveredDate: str
+    description: str
+    currentState: str
+    recommendedState: str
+    operationalMeaning: str  # PDF의 'operational Meaning'
+    inspectionCode: str
