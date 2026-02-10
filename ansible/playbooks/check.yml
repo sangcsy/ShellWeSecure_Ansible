@@ -17,7 +17,7 @@
     
     # Slack 알림 설정 (선택사항)
     slack_webhook_url: "SLACK_WEBHOOK_URL_REMOVED"
-    enable_slack_notification: true  # true로 변경하면 Slack 알림 활성화
+    enable_slack_notification: false  # true로 변경하면 Slack 알림 활성화
     # ======================================
 
   tasks:
