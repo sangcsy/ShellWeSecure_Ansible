@@ -147,3 +147,46 @@ if __name__ == "__main__":
         
     else:
         print("❌ 데이터가 없습니다.")
+
+def get_report_by_id(history_id: str) -> List[Vulnerability]:
+    """
+    특정 History ID(예: H-rocky9-server1_2026-02-10)에 해당하는 
+    파일만 찾아서 취약점 리스트를 반환합니다.
+    """
+    # 1. ID 포맷에서 파일명 추출 (H- 접두사 제거)
+    if history_id.startswith("H-"):
+        target_filename = history_id[2:]  # "H-" 이후가 파일명
+    else:
+        target_filename = history_id
+
+    # 2. 파일 경로 구성
+    target_file_path = DATA_DIR / f"{target_filename}.json"
+
+    # 3. 파일 존재 여부 확인
+    if not target_file_path.exists():
+        print(f"❌ 해당 ID의 파일을 찾을 수 없음: {target_file_path}")
+        return []
+
+    try:
+        with open(target_file_path, "r", encoding="utf-8") as f:
+            raw_data = json.load(f)
+            
+            # 변환 로직 재사용 (파일명, Raw데이터)
+            _, v_list = transform_raw_to_schema(target_filename, raw_data)
+            return v_list
+
+    except Exception as e:
+        print(f"❌ 파일 읽기 실패 ({history_id}): {e}")
+        return []
+
+def get_vulnerability_detail(history_id: str, code: str) -> Vulnerability:
+    """
+    특정 이력(history_id) 내의 특정 점검 코드(code) 상세 정보를 반환합니다.
+    """
+    # 1. 해당 history_id의 모든 결과 가져오기
+    vulnerabilities = get_report_by_id(history_id)
+    
+    # 2. 코드(U-01 등)가 일치하는 첫 번째 항목 찾기
+    detail = next((v for v in vulnerabilities if v.code == code), None)
+    
+    return detail
