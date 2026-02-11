@@ -19,12 +19,21 @@
   failed_when: false
   become: yes
 
-# ========== ★★★ 핵심 수정: 명시적 타입 변환 ★★★ ==========
+# ========== 디버그: 실제 출력 확인 ==========
+- name: "[디버그] pre_check_system 출력 확인"
+  debug:
+    msg:
+      - "stdout: {{ pre_check_system.stdout }}"
+      - "stdout_lines: {{ pre_check_system.stdout_lines }}"
+      - "stderr: {{ pre_check_system.stderr }}"
+      - "rc: {{ pre_check_system.rc }}"
+
+# ========== ★★★ 핵심 수정: 안전한 파싱 및 타입 변환 ★★★ ==========
 - name: "[점검 전] 부하 상태 파싱 및 타입 변환"
   set_fact:
-    pre_cpu: "{{ (pre_check_system.stdout_lines | select('match', '^CPU:') | first | regex_replace('^CPU:', '') | trim | float) }}"
-    pre_mem: "{{ (pre_check_system.stdout_lines | select('match', '^MEM:') | first | regex_replace('^MEM:', '') | trim | float) }}"
-    pre_load: "{{ (pre_check_system.stdout_lines | select('match', '^LOAD:') | first | regex_replace('^LOAD:', '') | trim | float) }}"
+    pre_cpu: "{{ (pre_check_system.stdout_lines | select('match', '^CPU:') | list | first | default('CPU:0.0') | regex_replace('^CPU:', '') | trim | float) }}"
+    pre_mem: "{{ (pre_check_system.stdout_lines | select('match', '^MEM:') | list | first | default('MEM:0.0') | regex_replace('^MEM:', '') | trim | float) }}"
+    pre_load: "{{ (pre_check_system.stdout_lines | select('match', '^LOAD:') | list | first | default('LOAD:0.0') | regex_replace('^LOAD:', '') | trim | float) }}"
 
 # ========== 긴급 중단 체크 ==========
 - name: "[긴급 중단] 대상 서버 부하 임계치 초과 확인"
@@ -114,9 +123,9 @@
 
     - name: "[점검 후] 부하 상태 파싱 및 타입 변환"
       set_fact:
-        post_cpu: "{{ (post_check_system.stdout_lines | select('match', '^CPU:') | first | regex_replace('^CPU:', '') | trim | float) }}"
-        post_mem: "{{ (post_check_system.stdout_lines | select('match', '^MEM:') | first | regex_replace('^MEM:', '') | trim | float) }}"
-        post_load: "{{ (post_check_system.stdout_lines | select('match', '^LOAD:') | first | regex_replace('^LOAD:', '') | trim | float) }}"
+        post_cpu: "{{ (post_check_system.stdout_lines | select('match', '^CPU:') | list | first | default('CPU:0.0') | regex_replace('^CPU:', '') | trim | float) }}"
+        post_mem: "{{ (post_check_system.stdout_lines | select('match', '^MEM:') | list | first | default('MEM:0.0') | regex_replace('^MEM:', '') | trim | float) }}"
+        post_load: "{{ (post_check_system.stdout_lines | select('match', '^LOAD:') | list | first | default('LOAD:0.0') | regex_replace('^LOAD:', '') | trim | float) }}"
 
     # 모니터링 이력 기록 (Slack 알림용)
     - name: 시스템 모니터링 이력 기록

@@ -37,13 +37,6 @@ current_state="관리자 그룹(root) 멤버 점검"
 GROUP_FILE="/etc/group"
 PASSWD_FILE="/etc/passwd"
 
-# root 권한(실행 방식 통일)
-if [[ $EUID -ne 0 ]]; then
-  status="점검 불가"
-  current_state="root 권한 필요(sudo로 실행)"
-  printf "%s\n%s\n" "$status" "$current_state"
-  exit 0
-fi
 
 if [[ ! -f "$GROUP_FILE" ]]; then
   status="수동 확인 필요"

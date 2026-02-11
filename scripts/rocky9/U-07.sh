@@ -26,11 +26,6 @@ PASSWD_FILE="/etc/passwd"
 LOGIN_DEFS="/etc/login.defs"
 INACTIVE_DAYS=90   # 조직 정책 기준 (필요 시 조정)
 
-# root 권한 확인
-if [[ $EUID -ne 0 ]]; then
-  printf "점검 불가\nroot 권한 필요(sudo로 실행)\n"
-  exit 0
-fi
 
 if [[ ! -f "$PASSWD_FILE" ]]; then
   printf "수동 확인 필요\n/etc/passwd 파일이 존재하지 않음\n"
