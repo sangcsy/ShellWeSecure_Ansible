@@ -12,7 +12,7 @@ if str(BE_DIR) not in sys.path:
     sys.path.append(str(BE_DIR))
 # ----------------
 
-from models.schemas import HistoryItem, Vulnerability, HistorySummary, HistoryStatistics
+from models.schemas import HistoryItem, Vulnerability, HistorySummary, HistoryStatistics, CategoryStat
 # [NEW] 메타데이터 로더 임포트
 from services.metadata_loader import metadata_loader
 
@@ -237,3 +237,48 @@ def calculate_history_statistics(history_id: str) -> HistoryStatistics:
         vulnerable=count_vulnerable,
         good=count_good
     )
+
+def calculate_category_stats(history_id: str) -> List[CategoryStat]:
+    """
+    특정 이력의 취약점 데이터를 카테고리별로 그룹화하여 통계를 반환합니다.
+    """
+    # 1. 데이터 가져오기
+    vulnerabilities = get_report_by_id(history_id)
+    
+    if not vulnerabilities:
+        return []
+
+    # 2. 카테고리별 집계용 딕셔너리 생성
+    # 구조: { "계정 관리": {"total": 0, "vuln": 0, "good": 0}, ... }
+    stats_map = {}
+
+    for item in vulnerabilities:
+        # 카테고리가 없으면 '기타'로 분류
+        cat = item.category if item.category else "기타"
+        
+        if cat not in stats_map:
+            stats_map[cat] = {"total": 0, "vulnerable": 0, "good": 0}
+        
+        # 카운트 증가
+        stats_map[cat]["total"] += 1
+        
+        if item.status == "취약":
+            stats_map[cat]["vulnerable"] += 1
+        elif item.status == "양호":
+            stats_map[cat]["good"] += 1
+    
+    # 3. 리스트 형태로 변환 (API 반환용)
+    result_list = []
+    for cat_name, counts in stats_map.items():
+        stat_obj = CategoryStat(
+            category=cat_name,
+            total=counts["total"],
+            vulnerable=counts["vulnerable"],
+            good=counts["good"]
+        )
+        result_list.append(stat_obj)
+    
+    # (선택) 카테고리 이름순 정렬
+    result_list.sort(key=lambda x: x.category)
+    
+    return result_list
