@@ -153,7 +153,8 @@ export function SecurityDashboard() {
     setVulnLoading(true);
     setVulnError(null);
     try {
-      const res = await fetch("http://127.0.0.1:8000/api/v1/dashboard/all", {
+      const HISTORY_ID = "H-rocky9-server1_2026-02-10"; // ✅ 일단 하드코딩으로 확인
+      const res = await fetch(`/api/v1/dashboard/${encodeURIComponent(HISTORY_ID)}/all`, {
         headers: { accept: "application/json" },
       });
       if (!res.ok) throw new Error(`API ${res.status}`);
@@ -169,6 +170,7 @@ export function SecurityDashboard() {
 
   fetchAll();
 }, []);
+
 
 
 //XLSX 다운로드 
@@ -382,11 +384,16 @@ const getBaseline = (code: unknown) =>
 
 
   // 필터링된 데이터
-  const filteredVulnerabilities = vulnerabilities.filter(vuln => {
+  // 필터링된 데이터
+  const q = searchQuery.toLowerCase();
+
+  const filteredVulnerabilities = vulnerabilities.filter((vuln) => {
+    const title = (vuln.title ?? "").toLowerCase();
+    const code = (vuln.code ?? "").toLowerCase();
+    const desc = (vuln.description ?? "").toLowerCase();
+
     const matchesSearch =
-      vuln.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      vuln.code.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      vuln.description.toLowerCase().includes(searchQuery.toLowerCase());
+      title.includes(q) || code.includes(q) || desc.includes(q);
 
     const matchesCategory = categoryFilter === "전체" || vuln.category === categoryFilter;
     const matchesStatus = statusFilter === "전체" || vuln.status === statusFilter;
@@ -394,6 +401,7 @@ const getBaseline = (code: unknown) =>
 
     return matchesSearch && matchesCategory && matchesStatus && matchesSeverity;
   });
+
 
   // 통계 계산 (전체 데이터 기준으로 고정)
   const totalVulnerabilities = vulnerabilities.length;
