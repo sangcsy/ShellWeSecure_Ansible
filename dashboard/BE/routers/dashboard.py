@@ -1,8 +1,8 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 from typing import List
 
 # 서비스 로직 및 스키마 임포트
-from services.data_loader import load_data_from_files
+from services.data_loader import load_data_from_files, get_report_by_id, get_vulnerability_detail
 from models.schemas import HistoryItem, Vulnerability
 
 # 라우터 설정 (prefix를 설정했으므로 URL은 /dashboard/history 형태가 됨)
@@ -11,35 +11,33 @@ router = APIRouter(
     tags=["dashboard"]
 )
 
-@router.get("/dashboard", response_model=List[HistoryItem])
-def get_dashboard_history():
-    """
-    [HOME 화면용]
-    점검 이력 목록(History Cards)을 반환합니다.
-    """
-    # 들여쓰기 주의 (4칸)
-    history_list, _ = load_data_from_files()
-    return history_list
-
-@router.get("/dashboard/all", response_model=List[Vulnerability])
-def get_all_vulnerabilities():
-    """
-    [상세 화면용 - 전체]
-    모든 취약점 상세 데이터를 반환합니다.
-    """
-    _, vulnerability_list = load_data_from_files()
-    return vulnerability_list
-
-@router.get("/dashboard/{history_id}", response_model=List[Vulnerability])
+@router.get("/dashboard/{history_id}/all", response_model=List[Vulnerability])
 def get_report_detail(history_id: str):
     """
-    [상세 화면용 - 특정 이력]
-    특정 History ID에 해당하는 취약점만 필터링해서 반환합니다.
+    [상세 화면] 특정 History ID에 해당하는 진단 결과만 조회
+    예: /dashboard/report/H-rocky9-server1_2026-02-10
     """
-    # 1. 전체 데이터 로드
-    _, all_vulns = load_data_from_files()
+    # 1. 해당 ID의 파일만 읽어서 결과 가져오기
+    vulnerabilities = get_report_by_id(history_id)
     
-    # 2. (임시) 전체 데이터 반환 
-    # 실제로는 여기서 history_id로 필터링 로직이 들어갑니다.
-    # 현재는 파일 기반이라 전체를 리턴하지만, 추후 필터링을 추가할 수 있습니다.
-    return all_vulns
+    # 2. 결과가 없으면 404 에러 처리 (선택사항)
+    if not vulnerabilities:
+        pass 
+        
+    return vulnerabilities
+
+@router.get("/report/{history_id}/{code}", response_model=Vulnerability)
+def get_specific_vulnerability_detail(history_id: str, code: str):
+    """
+    [항목 상세 화면] 특정 이력 내 특정 점검 항목의 상세 정보 조회
+    예: /dashboard/report/H-rocky9-server1_2026-02-10/U-01
+    """
+    detail = get_vulnerability_detail(history_id, code)
+    
+    if not detail:
+        raise HTTPException(
+            status_code=404, 
+            detail=f"항목 {code}을(를) {history_id}에서 찾을 수 없습니다."
+        )
+        
+    return detail
