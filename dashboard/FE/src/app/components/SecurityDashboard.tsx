@@ -1,4 +1,4 @@
-import { Link } from "react-router-dom";
+import { Link, useParams  } from "react-router-dom";
 import { useState, useEffect } from "react";
 import {
   Shield,
@@ -148,28 +148,32 @@ export function SecurityDashboard() {
     };
   }, []);
 
-  useEffect(() => {
-  const fetchAll = async () => {
-    setVulnLoading(true);
-    setVulnError(null);
-    try {
-      const HISTORY_ID = "H-rocky9-server1_2026-02-10"; // ✅ 일단 하드코딩으로 확인
-      const res = await fetch(`/api/v1/dashboard/${encodeURIComponent(HISTORY_ID)}/all`, {
-        headers: { accept: "application/json" },
-      });
-      if (!res.ok) throw new Error(`API ${res.status}`);
-      const data: Vulnerability[] = await res.json();
-      setVulnerabilities(data);
-    } catch (e: any) {
-      setVulnError(e?.message ?? "API error");
-      setVulnerabilities([]);
-    } finally {
-      setVulnLoading(false);
-    }
-  };
+  const { historyId } = useParams<{ historyId: string }>();
 
-  fetchAll();
-}, []);
+  useEffect(() => {
+    if (!historyId) return;
+
+    const fetchAll = async () => {
+      setVulnLoading(true);
+      setVulnError(null);
+      try {
+        const res = await fetch(`/api/v1/dashboard/${historyId}/all`, {
+          headers: { accept: "application/json" },
+        });
+        if (!res.ok) throw new Error(`API ${res.status}`);
+        const data: Vulnerability[] = await res.json();
+        setVulnerabilities(data);
+      } catch (e: any) {
+        setVulnError(e?.message ?? "API error");
+        setVulnerabilities([]);
+      } finally {
+        setVulnLoading(false);
+      }
+    };
+
+    fetchAll();
+  }, [historyId]);
+
 
 
 
