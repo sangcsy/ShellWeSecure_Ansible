@@ -1,0 +1,36 @@
+---
+- name: 로컬 스크립트 파일 존재 확인
+  stat:
+    path: "{{ local_script_dir }}/{{ code }}.sh"
+  delegate_to: localhost
+  register: script_stat
+  become: no
+  vars:
+    ansible_become: no
+
+- name: 스크립트를 대상 서버로 복사 및 실행
+  script:
+    cmd: "{{ local_script_dir }}/{{ code }}.sh"
+    executable: /bin/bash
+  register: script_output
+  changed_when: false
+  failed_when: false
+  when: script_stat.stat.exists
+  become: yes
+
+- name: 출력 라인 안전하게 파싱
+  set_fact:
+    parsed_lines: "{{ script_output.stdout.split('\n') | select('string') | map('trim') | select | list }}"
+  when: 
+    - script_stat.stat.exists
+    - script_output.stdout is defined
+  become: no
+
+- name: 점검 결과 수집
+  set_fact:
+    results: "{{ results + [ {
+      'CHECK_CODE': code,
+      'STATUS': (parsed_lines[0] | default('CHECK_FAIL')) if (script_stat.stat.exists and parsed_lines is defined) else 'SCRIPT_NOT_FOUND',
+      'CURRENT_STATE': (parsed_lines[1] | default('N/A')) if (script_stat.stat.exists and parsed_lines is defined and parsed_lines | length > 1) else ('N/A' if script_stat.stat.exists else 'Script file does not exist')
+    } ] }}"
+  become: no
