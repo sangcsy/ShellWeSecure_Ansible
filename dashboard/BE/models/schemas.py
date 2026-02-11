@@ -56,3 +56,9 @@ class HistoryStatistics(BaseModel):
     critical: int       # 긴급(상) 취약 항목 수
     vulnerable: int     # 취약 항목 수 (긴급 포함)
     good: int           # 양호 항목 수
+
+class CategoryStat(BaseModel):
+    category: str       # 카테고리 명 (예: 계정 관리)
+    total: int          # 해당 카테고리 전체 항목 수
+    vulnerable: int     # 취약 항목 수
+    good: int           # 양호 항목 수
