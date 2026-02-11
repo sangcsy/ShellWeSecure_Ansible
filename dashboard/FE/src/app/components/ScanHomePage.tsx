@@ -261,7 +261,7 @@ export function ScanHomePage(props: ScanHomePageProps) {
   
 
   const handleOpenHistory = (historyId: string) => {
-  navigate(`/history/${historyId}`);
+  navigate(`/dashboard/report/${historyId}`);
   };
 
 
