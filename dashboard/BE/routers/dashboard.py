@@ -1,54 +1,45 @@
 from fastapi import APIRouter
 from typing import List
-from models.schemas import HistoryItem, Vulnerability, HomeStatus, Severity, VulnStatus
 
+# 서비스 로직 및 스키마 임포트
+from services.data_loader import load_data_from_files
+from models.schemas import HistoryItem, Vulnerability
+
+# 라우터 설정 (prefix를 설정했으므로 URL은 /dashboard/history 형태가 됨)
 router = APIRouter(
     prefix="/api/v1",
     tags=["dashboard"]
 )
 
-# --- Mock Data (PDF 예시 데이터) ---
-mock_history = [
-    {
-        "historyId": "H-20260209-001",
-        "serverId": "server-01",
-        "serverName": "Rocky9-01",
-        "startedAt": "2026-02-09T18:42:10",
-        "durationSec": 37,
-        "status": HomeStatus.COMPLETED,
-        "summary": {
-            "total": 67,
-            "vulnerable": 9,
-            "critical": 2
-        }
-    }
-]
+@router.get("/dashboard", response_model=List[HistoryItem])
+def get_dashboard_history():
+    """
+    [HOME 화면용]
+    점검 이력 목록(History Cards)을 반환합니다.
+    """
+    # 들여쓰기 주의 (4칸)
+    history_list, _ = load_data_from_files()
+    return history_list
 
-mock_vulnerabilities = [
-    {
-        "id": "1",
-        "code": "U-01",
-        "title": "root 계정 원격 접속 제한",
-        "severity": Severity.CRITICAL,
-        "category": "계정 관리",
-        "status": VulnStatus.VULNERABLE,
-        "discoveredDate": "2024-02-01",
-        "description": "root 계정의 원격 접속이 허용되어 있음",
-        "currentState": "PermitRootLogin yes",
-        "recommendedState": "PermitRootLogin no",
-        "operationalMeaning": "시스템 최고 관리자 계정이 원격에서 접속 가능",
-        "inspectionCode": "grep PermitRootLogin /etc/ssh/sshd_config"
-    }
-]
+@router.get("/dashboard/all", response_model=List[Vulnerability])
+def get_all_vulnerabilities():
+    """
+    [상세 화면용 - 전체]
+    모든 취약점 상세 데이터를 반환합니다.
+    """
+    _, vulnerability_list = load_data_from_files()
+    return vulnerability_list
 
-# --- Endpoints ---
-
-@router.get("/home", response_model=List[HistoryItem])
-def get_history():
-    """홈 화면 점검 이력 조회"""
-    return mock_history
-
-@router.get("/dashboard", response_model=List[Vulnerability])
-def get_vulnerabilities():
-    """대시보드 취약점 상세 조회"""
-    return mock_vulnerabilities
+@router.get("/dashboard/{history_id}", response_model=List[Vulnerability])
+def get_report_detail(history_id: str):
+    """
+    [상세 화면용 - 특정 이력]
+    특정 History ID에 해당하는 취약점만 필터링해서 반환합니다.
+    """
+    # 1. 전체 데이터 로드
+    _, all_vulns = load_data_from_files()
+    
+    # 2. (임시) 전체 데이터 반환 
+    # 실제로는 여기서 history_id로 필터링 로직이 들어갑니다.
+    # 현재는 파일 기반이라 전체를 리턴하지만, 추후 필터링을 추가할 수 있습니다.
+    return all_vulns
