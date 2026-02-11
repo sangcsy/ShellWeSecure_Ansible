@@ -2,8 +2,8 @@ from fastapi import APIRouter, HTTPException
 from typing import List
 
 # 서비스 로직 및 스키마 임포트
-from services.data_loader import load_data_from_files, get_report_by_id, get_vulnerability_detail, calculate_history_statistics
-from models.schemas import HistoryItem, Vulnerability, HistoryStatistics
+from services.data_loader import load_data_from_files, get_report_by_id, get_vulnerability_detail, calculate_history_statistics, calculate_category_stats
+from models.schemas import HistoryItem, Vulnerability, HistoryStatistics, CategoryStat
 
 # 라우터 설정 (prefix를 설정했으므로 URL은 /dashboard/history 형태가 됨)
 router = APIRouter(
@@ -42,6 +42,14 @@ def get_dashboard_stats(history_id: str):
         pass # 일단 0으로 된 통계 리턴
         
     return stats
+
+@router.get("/stats/{history_id}/category", response_model=List[CategoryStat])
+def get_category_distribution(history_id: str):
+    """
+    [차트용] 특정 이력의 카테고리별(계정관리, 파일관리 등) 점검 현황 분포를 반환합니다.
+    예: /dashboard/stats/H-rocky9-server1_2026-02-10/category
+    """
+    return calculate_category_stats(history_id)
 
 @router.get("/dashboard/{history_id}/{code}", response_model=Vulnerability)
 def get_specific_vulnerability_detail(history_id: str, code: str):
