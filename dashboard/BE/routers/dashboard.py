@@ -43,12 +43,12 @@ mock_vulnerabilities = [
 
 # --- Endpoints ---
 
-@router.get("/history", response_model=List[HistoryItem])
+@router.get("/home", response_model=List[HistoryItem])
 def get_history():
     """홈 화면 점검 이력 조회"""
     return mock_history
 
-@router.get("/vulnerabilities", response_model=List[Vulnerability])
+@router.get("/dashboard", response_model=List[Vulnerability])
 def get_vulnerabilities():
     """대시보드 취약점 상세 조회"""
     return mock_vulnerabilities
