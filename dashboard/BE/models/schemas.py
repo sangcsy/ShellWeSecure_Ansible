@@ -19,6 +19,7 @@ class VulnStatus(str, Enum):
     VULNERABLE = "취약"
     MANUAL_CHECK = "수동 확인 필요"
     IMPOSSIBLE = "점검 불가"
+    SCRIPT_NOT_FOUND = "SCRIPT_NOT_FOUND"
 
 # --- Home Schema (페이지 1) ---
 class HistorySummary(BaseModel):
