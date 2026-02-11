@@ -12,7 +12,7 @@ if str(BE_DIR) not in sys.path:
     sys.path.append(str(BE_DIR))
 # ----------------
 
-from models.schemas import HistoryItem, Vulnerability, HistorySummary
+from models.schemas import HistoryItem, Vulnerability, HistorySummary, HistoryStatistics
 # [NEW] 메타데이터 로더 임포트
 from services.metadata_loader import metadata_loader
 
@@ -190,3 +190,50 @@ def get_vulnerability_detail(history_id: str, code: str) -> Vulnerability:
     detail = next((v for v in vulnerabilities if v.code == code), None)
     
     return detail
+
+def calculate_history_statistics(history_id: str) -> HistoryStatistics:
+    """
+    특정 History ID의 진단 결과를 분석하여 통계(전체/긴급/취약/양호)를 반환합니다.
+    """
+    # 1. 해당 ID의 모든 진단 결과 가져오기 (기존 함수 재사용)
+    vulnerabilities = get_report_by_id(history_id)
+    
+    if not vulnerabilities:
+        # 데이터가 없으면 0으로 채워서 반환
+        return HistoryStatistics(
+            historyId=history_id,
+            total=0,
+            critical=0,
+            vulnerable=0,
+            good=0
+        )
+
+    # 2. 카운트 계산
+    count_total = len(vulnerabilities)
+    count_vulnerable = 0
+    count_critical = 0
+    count_good = 0
+
+    for item in vulnerabilities:
+        # 상태 확인 (양호 vs 취약)
+        if item.status == "양호":
+            count_good += 1
+        elif item.status == "취약":
+            count_vulnerable += 1
+            # 중요도 확인 (상/critical/high 인 경우)
+            # CSV 매핑 로직에서 'high'로 변환했으므로 이를 체크
+            if item.severity in ["critical", "high", "상"]:
+                count_critical += 1
+        else:
+            # "점검 불가" 등의 상태는 Total에는 포함되지만 Good/Vuln에는 안 들어갈 수 있음
+            # 필요 시 기타 카운트로 처리 가능
+            pass
+
+    # 3. 결과 객체 생성 및 반환
+    return HistoryStatistics(
+        historyId=history_id,
+        total=count_total,
+        critical=count_critical,
+        vulnerable=count_vulnerable,
+        good=count_good
+    )

@@ -2,8 +2,8 @@ from fastapi import APIRouter, HTTPException
 from typing import List
 
 # 서비스 로직 및 스키마 임포트
-from services.data_loader import load_data_from_files, get_report_by_id, get_vulnerability_detail
-from models.schemas import HistoryItem, Vulnerability
+from services.data_loader import load_data_from_files, get_report_by_id, get_vulnerability_detail, calculate_history_statistics
+from models.schemas import HistoryItem, Vulnerability, HistoryStatistics
 
 # 라우터 설정 (prefix를 설정했으므로 URL은 /dashboard/history 형태가 됨)
 router = APIRouter(
@@ -26,7 +26,24 @@ def get_report_detail(history_id: str):
         
     return vulnerabilities
 
-@router.get("/report/{history_id}/{code}", response_model=Vulnerability)
+@router.get("/dashboard/{history_id}/stats", response_model=HistoryStatistics)
+def get_dashboard_stats(history_id: str):
+    """
+    [통계 위젯용] 특정 이력의 전체/긴급/취약/양호 카운트를 반환합니다.
+    예: /dashboard/stats/H-rocky9-server1_2026-02-10
+    """
+    stats = calculate_history_statistics(history_id)
+    
+    # 데이터가 아예 없는 경우(Total=0) 404 처리를 할지, 그냥 0을 줄지 결정
+    if stats.total == 0:
+        # 파일이 실제로 없는 경우를 구분하려면 get_report_by_id 내부 로직 보강 필요하지만,
+        # 여기서는 Total 0이면 데이터를 못 찾은 것으로 간주해 404 리턴 예시
+        # raise HTTPException(status_code=404, detail="해당 이력 데이터를 찾을 수 없습니다.")
+        pass # 일단 0으로 된 통계 리턴
+        
+    return stats
+
+@router.get("/dashboard/{history_id}/{code}", response_model=Vulnerability)
 def get_specific_vulnerability_detail(history_id: str, code: str):
     """
     [항목 상세 화면] 특정 이력 내 특정 점검 항목의 상세 정보 조회
