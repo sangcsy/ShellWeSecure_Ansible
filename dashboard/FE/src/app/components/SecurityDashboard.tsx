@@ -48,120 +48,7 @@ interface Vulnerability {
   inspectionCode: string;
 }
 
-const mockVulnerabilities: Vulnerability[] = [
-  {
-    id: "1",
-    code: "U-01",
-    title: "root 계정 원격 접속 제한",
-    severity: "critical",
-    category: "계정 관리",
-    status: "취약",
-    discoveredDate: "2024-02-01",
-    description: "root 계정의 원격 접속이 허용되어 있어 무차별 대입 공격에 취약합니다.",
-    currentState: "PermitRootLogin yes",
-    recommendedState: "PermitRootLogin no",
-    operationalMeaning: "시스템 최고 관리자 계정이 외부에서 직접 접속 가능한 상태로, 보안 위협이 높습니다.",
-    inspectionCode: "grep PermitRootLogin /etc/ssh/sshd_config"
-  },
-  {
-    id: "2",
-    code: "U-02",
-    title: "패스워드 복잡성 설정",
-    severity: "high",
-    category: "계정 관리",
-    status: "취약",
-    discoveredDate: "2024-02-02",
-    description: "패스워드 복잡성 정책이 미설정되어 약한 패스워드 사용 가능",
-    currentState: "복잡성 정책 미설정",
-    recommendedState: "최소 8자, 영문/숫자/특수문자 조합",
-    operationalMeaning: "사용자가 단순한 패스워드를 설정할 수 있어 계정 탈취 위험이 있습니다.",
-    inspectionCode: "cat /etc/pam.d/system-auth"
-  },
-  {
-    id: "3",
-    code: "U-03",
-    title: "계정 잠금 임계값 설정",
-    severity: "high",
-    category: "계정 관리",
-    status: "취약",
-    discoveredDate: "2024-02-03",
-    description: "로그인 실패 시 계정 잠금 설정이 되어있지 않음",
-    currentState: "잠금 정책 없음",
-    recommendedState: "5회 실패 시 계정 잠금",
-    operationalMeaning: "무차별 대입 공격에 대한 방어가 불가능합니다.",
-    inspectionCode: "cat /etc/pam.d/system-auth | grep pam_tally"
-  },
-  {
-    id: "4",
-    code: "U-04",
-    title: "패스워드 파일 보호",
-    severity: "medium",
-    category: "파일 및 디렉토리 관리",
-    status: "양호",
-    discoveredDate: "2024-01-28",
-    description: "패스워드 파일의 권한이 적절하게 설정되어 있음",
-    currentState: "-rw-r--r-- /etc/passwd",
-    recommendedState: "-rw-r--r-- 또는 더 제한적",
-    operationalMeaning: "패스워드 파일 권한이 적절히 설정되어 정보 노출 위험이 낮습니다.",
-    inspectionCode: "ls -l /etc/passwd /etc/shadow"
-  },
-  {
-    id: "5",
-    code: "U-05",
-    title: "root 홈, 패스 디렉토리 권한 및 패스 설정",
-    severity: "medium",
-    category: "파일 및 디렉토리 관리",
-    status: "수동 확인 필요",
-    discoveredDate: "2024-02-04",
-    description: "root 계정의 PATH 환경변수에 '.' 포함 여부 확인 필요",
-    currentState: "수동 점검 필요",
-    recommendedState: "PATH에 현재 디렉토리(.) 미포함",
-    operationalMeaning: "트로이목마 공격 취약점이 존재할 수 있습니다.",
-    inspectionCode: "echo $PATH"
-  },
-  {
-    id: "6",
-    code: "U-06",
-    title: "파일 및 디렉토리 소유자 설정",
-    severity: "low",
-    category: "파일 및 디렉토리 관리",
-    status: "양호",
-    discoveredDate: "2024-01-25",
-    description: "소유자가 존재하지 않는 파일 및 디렉토리가 없음",
-    currentState: "소유자 없는 파일 0개",
-    recommendedState: "소유자 없는 파일 없음",
-    operationalMeaning: "파일 소유권이 명확하게 관리되고 있습니다.",
-    inspectionCode: "find / -nouser -o -nogroup 2>/dev/null"
-  },
-  {
-    id: "7",
-    code: "U-07",
-    title: "/etc/passwd 파일 소유자 및 권한 설정",
-    severity: "critical",
-    category: "파일 및 디렉토리 관리",
-    status: "취약",
-    discoveredDate: "2024-02-01",
-    description: "/etc/passwd 파일의 권한이 644보다 큰 값으로 설정되어 있음",
-    currentState: "-rw-rw-r-- /etc/passwd",
-    recommendedState: "-rw-r--r-- (644)",
-    operationalMeaning: "시스템 계정 정보가 노출될 위험이 있습니다.",
-    inspectionCode: "ls -l /etc/passwd"
-  },
-  {
-    id: "8",
-    code: "U-08",
-    title: "/etc/shadow 파일 소유자 및 권한 설정",
-    severity: "critical",
-    category: "파일 및 디렉토리 관리",
-    status: "점검 불가",
-    discoveredDate: "2024-01-30",
-    description: "권한 부족으로 파일 확인 불가",
-    currentState: "접근 권한 없음",
-    recommendedState: "-r-------- (400)",
-    operationalMeaning: "점검을 위해 적절한 권한 필요",
-    inspectionCode: "ls -l /etc/shadow"
-  }
-];
+
 
 const getSeverityLabel = (severity: Severity) => {
   switch (severity) {
@@ -220,6 +107,14 @@ export function SecurityDashboard() {
   const [scanStatus, setScanStatus] = useState<"완료" | "진행중" | "대기중">("완료");
   const [selectedServer, setSelectedServer] = useState<string>("server-01");
 
+
+
+  const [vulnerabilities, setVulnerabilities] = useState<Vulnerability[]>([]);
+  const [vulnLoading, setVulnLoading] = useState(false);
+  const [vulnError, setVulnError] = useState<string | null>(null);
+
+
+
   const servers = [
     { id: "server-01", name: "웹서버-01", ip: "192.168.1.101", os: "Ubuntu 22.04" },
     { id: "server-02", name: "웹서버-02", ip: "192.168.1.102", os: "CentOS 7" },
@@ -253,7 +148,27 @@ export function SecurityDashboard() {
     };
   }, []);
 
+  useEffect(() => {
+  const fetchAll = async () => {
+    setVulnLoading(true);
+    setVulnError(null);
+    try {
+      const res = await fetch("http://127.0.0.1:8000/api/v1/dashboard/all", {
+        headers: { accept: "application/json" },
+      });
+      if (!res.ok) throw new Error(`API ${res.status}`);
+      const data: Vulnerability[] = await res.json();
+      setVulnerabilities(data);
+    } catch (e: any) {
+      setVulnError(e?.message ?? "API error");
+      setVulnerabilities([]);
+    } finally {
+      setVulnLoading(false);
+    }
+  };
 
+  fetchAll();
+}, []);
 
 
 //XLSX 다운로드 
@@ -467,7 +382,7 @@ const getBaseline = (code: unknown) =>
 
 
   // 필터링된 데이터
-  const filteredVulnerabilities = mockVulnerabilities.filter(vuln => {
+  const filteredVulnerabilities = vulnerabilities.filter(vuln => {
     const matchesSearch =
       vuln.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
       vuln.code.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -481,27 +396,27 @@ const getBaseline = (code: unknown) =>
   });
 
   // 통계 계산 (전체 데이터 기준으로 고정)
-  const totalVulnerabilities = mockVulnerabilities.length;
-  const criticalCount = mockVulnerabilities.filter(v => v.severity === "critical").length;
-  const vulnerableCount = mockVulnerabilities.filter(v => v.status === "취약").length;
-  const goodCount = mockVulnerabilities.filter(v => v.status === "양호").length;
+  const totalVulnerabilities = vulnerabilities.length;
+  const criticalCount = vulnerabilities.filter(v => v.severity === "critical").length;
+  const vulnerableCount = vulnerabilities.filter(v => v.status === "취약").length;
+  const goodCount = vulnerabilities.filter(v => v.status === "양호").length;
 
   // 카테고리 목록
-  const categories = ["전체", ...Array.from(new Set(mockVulnerabilities.map(v => v.category)))];
+  const categories = ["전체", ...Array.from(new Set(vulnerabilities.map(v => v.category)))];
   const statuses: (Status | "전체")[] = ["전체", "양호", "취약", "수동 확인 필요", "점검 불가"];
 
   // 상태별 데이터
   const statusData = [
-    { name: "양호", value: mockVulnerabilities.filter(v => v.status === "양호").length, color: "#22c55e" },
-    { name: "취약", value: mockVulnerabilities.filter(v => v.status === "취약").length, color: "#ef4444" },
-    { name: "수동 확인", value: mockVulnerabilities.filter(v => v.status === "수동 확인 필요").length, color: "#eab308" },
-    { name: "점검 불가", value: mockVulnerabilities.filter(v => v.status === "점검 불가").length, color: "#6b7280" }
+    { name: "양호", value: vulnerabilities.filter(v => v.status === "양호").length, color: "#22c55e" },
+    { name: "취약", value: vulnerabilities.filter(v => v.status === "취약").length, color: "#ef4444" },
+    { name: "수동 확인", value: vulnerabilities.filter(v => v.status === "수동 확인 필요").length, color: "#eab308" },
+    { name: "점검 불가", value: vulnerabilities.filter(v => v.status === "점검 불가").length, color: "#6b7280" }
   ];
 
   // 카테고리별 데이터
-  const categoryData = Array.from(new Set(mockVulnerabilities.map(v => v.category))).map(cat => ({
+  const categoryData = Array.from(new Set(vulnerabilities.map(v => v.category))).map(cat => ({
     category: cat,
-    count: mockVulnerabilities.filter(v => v.category === cat).length
+    count: vulnerabilities.filter(v => v.category === cat).length
   }));
 
   const bgColor = isDarkMode ? "bg-black" : "bg-white";
@@ -647,6 +562,20 @@ const getBaseline = (code: unknown) =>
                   </button>
                 </div>
 
+
+                  {vulnLoading && (
+                    <div className="text-xs text-gray-400 px-1 pb-2">
+                      불러오는 중...
+                    </div>
+                  )}
+
+                  {vulnError && (
+                    <div className="text-xs text-red-500 px-1 pb-2">
+                      에러: {vulnError}
+                    </div>
+                  )}
+
+
                 {/* Search and Filters */}
                 <div className="space-y-2">
                   <div className="relative">
@@ -766,7 +695,7 @@ const getBaseline = (code: unknown) =>
 
             {/* Chatbot */}
             <div className="flex-1 min-h-0">
-              <SecurityChatbot isDarkMode={isDarkMode} vulnerabilities={mockVulnerabilities} />
+              <SecurityChatbot isDarkMode={isDarkMode} vulnerabilities={vulnerabilities} />
             </div>
           </div>
         </div>
