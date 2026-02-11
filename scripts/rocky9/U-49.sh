@@ -13,10 +13,6 @@
 status="양호"
 current_state="DNS(named) 서비스 미사용(N/A)"
 
-used_any=false
-check_failed=false
-ver_info=""
-
 # --------------------------------------------------
 # Rocky9: active 또는 enabled면 "사용(운영 대상)"으로 판단
 # --------------------------------------------------
@@ -30,35 +26,73 @@ is_enabled() {
   systemctl is-enabled --quiet "$1" 2>/dev/null
 }
 
-# --------------------------------------------------
-# 1) DNS(named) 서비스 사용 여부 확인
-# --------------------------------------------------
+# -----------------------------
+# dnf check-update wrapper
+#   RC=0   : no updates
+#   RC=100 : updates available
+#   else  : unknown/error
+# -----------------------------
+check_updates_for() {
+  local rc
+  if command -v dnf >/dev/null 2>&1; then
+    dnf -q check-update "$@" >/dev/null 2>&1
+    rc=$?
+    echo "$rc"
+    return 0
+  elif command -v yum >/dev/null 2>&1; then
+    yum -q check-update "$@" >/dev/null 2>&1
+    rc=$?
+    echo "$rc"
+    return 0
+  else
+    echo "2"
+    return 0
+  fi
+}
+
+# -----------------------------
+# 1) DNS(named) 사용 여부
+# -----------------------------
+used_any=false
 if is_active "named.service" || is_enabled "named.service"; then
   used_any=true
 fi
 
-# --------------------------------------------------
-# 2) 버전 확인(named -v) 및 패치관리 여부 판정
-# --------------------------------------------------
-if [[ "$used_any" == false ]]; then
+if [[ "$used_any" != true ]]; then
   status="양호"
   current_state="DNS(named) 서비스 미사용(active/enabled 아님)"
-else
-  # named 바이너리로 버전 확인(가능하면)
-  if command -v named >/dev/null 2>&1; then
-    ver_info="$(named -v 2>/dev/null | head -n 1 | tr -s ' ')"
-  else
-    check_failed=true
-  fi
+  printf "%s\n%s\n" "$status" "$current_state"
+  exit 0
+fi
 
-  # U-49는 "주기적 패치 관리 여부"가 핵심이라 자동 확정 불가 → 수동 확인 필요
-  if [[ "$check_failed" == true ]]; then
-    status="점검 불가"
-    current_state="named 서비스 active/enabled이나 named -v 확인 불가"
-  else
-    status="수동 확인 필요"
-    current_state="DNS(named) 사용(활성/자동시작): 버전=${ver_info:-unknown}; 주기적 패치 관리(정책/주기) 여부 확인 필요"
-  fi
+# -----------------------------
+# 2) 버전 확인
+# -----------------------------
+ver_info="unknown"
+if command -v named >/dev/null 2>&1; then
+  ver_info="$(named -v 2>/dev/null | head -n 1 | tr -s ' ')"
+else
+  status="점검 불가"
+  current_state="named 서비스 active/enabled이나 named 명령 미존재(패키지/경로 확인 필요)"
+  printf "%s\n%s\n" "$status" "$current_state"
+  exit 0
+fi
+
+# -----------------------------
+# 3) 업데이트 필요 여부(자동 판정)
+#   - bind 관련 패키지들 대상으로 업데이트 유무 확인
+# -----------------------------
+rc="$(check_updates_for bind bind-libs bind-utils)"
+
+if [[ "$rc" == "100" ]]; then
+  status="취약"
+  current_state="DNS(named) 사용: 버전=${ver_info}; BIND 업데이트 필요(dnf check-update: updates available)"
+elif [[ "$rc" == "0" ]]; then
+  status="양호"
+  current_state="DNS(named) 사용: 버전=${ver_info}; BIND 업데이트 필요 없음"
+else
+  status="수동 확인 필요"
+  current_state="DNS(named) 사용: 버전=${ver_info}; repo/네트워크 등으로 최신 여부 자동판단 불가(dnf/yum check-update rc=${rc})"
 fi
 
 printf "%s\n%s\n" "$status" "$current_state"
