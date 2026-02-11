@@ -7,7 +7,7 @@ export default function App() {
   return (
     <Routes>
       <Route path="/" element={<ScanHomePage />} />
-      <Route path="/history/:historyId" element={<SecurityDashboard />} />
+      <Route path="/dashboard/report/:historyId" element={<SecurityDashboard />} />
 
       {/* 없는 경로는 홈으로 */}
       <Route path="*" element={<Navigate to="/" replace />} />
