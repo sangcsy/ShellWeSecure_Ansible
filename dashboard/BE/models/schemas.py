@@ -49,3 +49,10 @@ class Vulnerability(BaseModel):
     recommendedState: str
     operationalMeaning: str  # PDF의 'operational Meaning'
     inspectionCode: str
+
+class HistoryStatistics(BaseModel):
+    historyId: str      # 이력 ID
+    total: int          # 전체 점검 항목 수
+    critical: int       # 긴급(상) 취약 항목 수
+    vulnerable: int     # 취약 항목 수 (긴급 포함)
+    good: int           # 양호 항목 수
