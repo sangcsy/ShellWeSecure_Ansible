@@ -60,44 +60,7 @@ const DEFAULT_SERVERS: Server[] = [
   { id: "server-06", name: "Ubuntu24-02", ip: "192.168.1.302", os: "Ubuntu24" },
 ];
 
-const DEFAULT_HISTORIES: ScanHistoryItem[] = [
-  {
-    historyId: "H-20260209-001",
-    serverId: "server-01",
-    serverName: "Rocky9-01",
-    startedAt: "2026-02-09T18:42:10",
-    durationSec: 37,
-    status: "완료",
-    summary: { total: 67, vulnerable: 9, critical: 2 },
-  },
-  {
-    historyId: "H-20260209-002",
-    serverId: "server-03",
-    serverName: "Rocky10-01",
-    startedAt: "2026-02-09T16:21:03",
-    durationSec: 41,
-    status: "완료",
-    summary: { total: 67, vulnerable: 4, critical: 1 },
-  },
-  {
-    historyId: "H-20260208-011",
-    serverId: "server-02",
-    serverName: "Rocky9-02",
-    startedAt: "2026-02-08T22:14:55",
-    durationSec: 33,
-    status: "실패",
-    summary: { total: 0, vulnerable: 0, critical: 0 },
-  },
-  {
-    historyId: "H-20260208-010",
-    serverId: "server-06",
-    serverName: "Ubuntu24-02",
-    startedAt: "2026-02-08T21:50:19",
-    durationSec: 45,
-    status: "완료",
-    summary: { total: 67, vulnerable: 7, critical: 3 },
-  },
-];
+
 
 function pad2(n: number) {
   return String(n).padStart(2, "0");
@@ -151,6 +114,25 @@ export function ScanHomePage(props: ScanHomePageProps) {
     typeof navigator !== "undefined" ? navigator.onLine : true
     );
 
+
+      // 로딩(버튼 눌렀을 때) 표시용
+  const [busyServerId, setBusyServerId] = useState<string | null>(null);
+  const [busyAll, setBusyAll] = useState(false);
+
+  // 홈 화면 이력(API)
+  const [histories, setHistories] = useState<ScanHistoryItem[]>(props.histories ?? []);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState<string | null>(null);
+
+
+
+  const [searchQuery, setSearchQuery] = useState("");
+  const [serverFilter, setServerFilter] = useState<string>("전체");
+  const [statusFilter, setStatusFilter] = useState<ScanStatus | "전체">("전체");
+
+  const servers = props.servers ?? DEFAULT_SERVERS;
+
+
     // 실시간 시계
     useEffect(() => {
     const timer = setInterval(() => setCurrentTime(new Date()), 1000);
@@ -172,16 +154,51 @@ export function ScanHomePage(props: ScanHomePageProps) {
     }, []);
 
 
-  // 로딩(버튼 눌렀을 때) 표시용
-  const [busyServerId, setBusyServerId] = useState<string | null>(null);
-  const [busyAll, setBusyAll] = useState(false);
+        // 홈 화면 이력 불러오기
+    useEffect(() => {
+      // 외부에서 histories를 주입하면(API 호출 스킵)
+      if (props.histories) {
+        setHistories(props.histories);
+        return;
+      }
 
-  const [searchQuery, setSearchQuery] = useState("");
-  const [serverFilter, setServerFilter] = useState<string>("전체");
-  const [statusFilter, setStatusFilter] = useState<ScanStatus | "전체">("전체");
+      let alive = true;
 
-  const servers = props.servers ?? DEFAULT_SERVERS;
-  const histories = props.histories ?? DEFAULT_HISTORIES;
+      (async () => {
+        try {
+          setHistoryLoading(true);
+          setHistoryError(null);
+
+          const res = await fetch("/api/v1/home", {
+            method: "GET",
+            headers: { accept: "application/json" },
+          });
+
+          if (!res.ok) throw new Error(`GET /api/v1/home 실패: ${res.status}`);
+
+          const data: ScanHistoryItem[] = await res.json();
+          if (!alive) return;
+
+          setHistories(data ?? []);
+        } catch (e: any) {
+          if (!alive) return;
+          setHistoryError(e?.message ?? "홈 이력 조회 실패");
+          setHistories([]);
+        } finally {
+          if (!alive) return;
+          setHistoryLoading(false);
+        }
+      })();
+
+      return () => {
+        alive = false;
+      };
+    }, [props.histories]);
+
+
+
+
+
 
   const bgColor = isDarkMode ? "bg-black" : "bg-white";
   const cardBg = isDarkMode ? "bg-zinc-950" : "bg-gray-50";
@@ -515,65 +532,82 @@ export function ScanHomePage(props: ScanHomePageProps) {
                       <th className="text-left py-2 px-3 font-normal"></th>
                     </tr>
                   </thead>
-                  <tbody>
-                    {filteredHistories.map((h) => {
-                      const date = formatKoreanDate(h.startedAt);
-                      const time = formatTime(h.startedAt);
-                      const sum = h.summary;
+                    <tbody>
+                      {filteredHistories.map((h) => {
+                        const date = formatKoreanDate(h.startedAt);
+                        const time = formatTime(h.startedAt);
+                        const sum = h.summary;
 
-                      return (
-                        <tr
-                          key={h.historyId}
-                          className={`border-b ${isDarkMode ? "border-zinc-900" : "border-gray-200"} ${hoverBg} transition-colors cursor-pointer`}
-                          onClick={() => handleOpenHistory(h.historyId)}
-                        >
-                          <td className={`py-2 px-3 ${textSecondary}`}>{date}</td>
-                          <td className={`py-2 px-3 ${textSecondary}`}>{time}</td>
-                          <td className="py-2 px-3">
-                            <div className={textPrimary}>{h.serverName}</div>
-                            <div className={`text-[10px] ${textSecondary}`}>
-                              {servers.find((s) => s.id === h.serverId)?.ip ?? "-"}
-                            </div>
-                          </td>
-                          <td className="py-2 px-3">
-                            <span className={`${statusColor(h.status, isDarkMode)}`}>[{h.status}]</span>
-                          </td>
-                          <td className={`py-2 px-3 ${textSecondary}`}>
-                            {sum ? (
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span>항목 {sum.total}</span>
-                                <span className="text-red-500">취약 {sum.vulnerable}</span>
-                                <span className="text-orange-500">긴급 {sum.critical}</span>
+                        return (
+                          <tr
+                            key={h.historyId}
+                            className={`border-b ${isDarkMode ? "border-zinc-900" : "border-gray-200"} ${hoverBg} transition-colors cursor-pointer`}
+                            onClick={() => handleOpenHistory(h.historyId)}
+                          >
+                            <td className={`py-2 px-3 ${textSecondary}`}>{date}</td>
+                            <td className={`py-2 px-3 ${textSecondary}`}>{time}</td>
+                            <td className="py-2 px-3">
+                              <div className={textPrimary}>{h.serverName}</div>
+                              <div className={`text-[10px] ${textSecondary}`}>
+                                {servers.find((s) => s.id === h.serverId)?.ip ?? "-"}
                               </div>
-                            ) : (
-                              "-"
-                            )}
-                          </td>
-                          <td className={`py-2 px-3 ${textSecondary}`}>{h.historyId}</td>
-                          <td className="py-2 px-3">
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                handleOpenHistory(h.historyId);
-                              }}
-                              className={`px-2 py-1 rounded border ${borderColor} ${hoverBg} transition-colors flex items-center gap-1 text-[10px]`}
-                            >
-                              <ArrowRight className="size-3" />
-                              상세
-                            </button>
+                            </td>
+                            <td className="py-2 px-3">
+                              <span className={`${statusColor(h.status, isDarkMode)}`}>[{h.status}]</span>
+                            </td>
+                            <td className={`py-2 px-3 ${textSecondary}`}>
+                              {sum ? (
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span>항목 {sum.total}</span>
+                                  <span className="text-red-500">취약 {sum.vulnerable}</span>
+                                  <span className="text-orange-500">긴급 {sum.critical}</span>
+                                </div>
+                              ) : (
+                                "-"
+                              )}
+                            </td>
+                            <td className={`py-2 px-3 ${textSecondary}`}>{h.historyId}</td>
+                            <td className="py-2 px-3">
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleOpenHistory(h.historyId);
+                                }}
+                                className={`px-2 py-1 rounded border ${borderColor} ${hoverBg} transition-colors flex items-center gap-1 text-[10px]`}
+                              >
+                                <ArrowRight className="size-3" />
+                                상세
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+
+                      {historyLoading && (
+                        <tr>
+                          <td colSpan={7} className={`py-10 text-center ${textSecondary}`}>
+                            이력 불러오는 중...
                           </td>
                         </tr>
-                      );
-                    })}
+                      )}
 
-                    {filteredHistories.length === 0 && (
-                      <tr>
-                        <td colSpan={7} className={`py-10 text-center ${textSecondary}`}>
-                          검색 결과가 없습니다.
-                        </td>
-                      </tr>
-                    )}
-                  </tbody>
+                      {!historyLoading && historyError && (
+                        <tr>
+                          <td colSpan={7} className={`py-10 text-center ${textSecondary}`}>
+                            이력 조회 실패: {historyError}
+                          </td>
+                        </tr>
+                      )}
+
+                      {!historyLoading && !historyError && filteredHistories.length === 0 && (
+                        <tr>
+                          <td colSpan={7} className={`py-10 text-center ${textSecondary}`}>
+                            검색 결과가 없습니다. (histories: {histories.length})
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+
                 </table>
               </div>
 
