@@ -1,7 +1,7 @@
 #!/bin/bash
 
 ################################################################################
-# KISA 취약점 분석: U-50 (Rocky 9) 
+# KISA 취약점 분석: U-50 (Ubuntu 24 전용)
 # 항목명: DNS Zone Transfer 설정
 # 점검 내용: DNS 서버(BIND)의 Zone Transfer(AXFR) 접근 제한 설정 여부 점검
 # 판단 기준:
@@ -11,7 +11,7 @@
 ################################################################################
 
 status="양호"
-current_state="DNS(named) 서비스 미사용(N/A)"
+current_state="DNS(BIND) 서비스 미사용(N/A)"
 
 # 내부 상태
 used_any=false
@@ -25,7 +25,7 @@ vuln_reasons=()
 manual_reasons=()
 
 # -----------------------------
-# Rocky9: active 또는 enabled면 사용(운영 대상)으로 판단
+# Ubuntu: active 또는 enabled면 사용(운영 대상)으로 판단
 # -----------------------------
 is_active() {
   command -v systemctl >/dev/null 2>&1 || return 1
@@ -36,13 +36,15 @@ is_enabled() {
   systemctl is-enabled --quiet "$1" 2>/dev/null
 }
 
-if is_active "named.service" || is_enabled "named.service"; then
+# Ubuntu는 보통 bind9.service
+if is_active "bind9.service" || is_enabled "bind9.service" || \
+   is_active "named.service" || is_enabled "named.service"; then
   used_any=true
 fi
 
 if [[ "$used_any" == false ]]; then
   status="양호"
-  current_state="DNS(named) 서비스 미사용(active/enabled 아님)"
+  current_state="DNS(BIND) 서비스 미사용(active/enabled 아님)"
   printf "%s\n%s\n" "$status" "$current_state"
   exit 0
 fi
@@ -52,13 +54,17 @@ fi
 # -----------------------------
 conf_text=""
 
+# 1) named-checkconf -p 우선
 if command -v named-checkconf >/dev/null 2>&1; then
   conf_text="$(named-checkconf -p 2>/dev/null)"
   [[ -z "$conf_text" ]] && conf_text=""
 fi
 
+# 2) fallback: Ubuntu 경로 우선(/etc/bind/named.conf), 그 다음 /etc/named.conf
 if [[ -z "$conf_text" ]]; then
-  if [[ -r /etc/named.conf ]]; then
+  if [[ -r /etc/bind/named.conf ]]; then
+    conf_text="$(cat /etc/bind/named.conf 2>/dev/null)"
+  elif [[ -r /etc/named.conf ]]; then
     conf_text="$(cat /etc/named.conf 2>/dev/null)"
   else
     config_ok=false
@@ -67,7 +73,7 @@ fi
 
 if [[ "$config_ok" != true ]]; then
   status="점검 불가"
-  current_state="named 사용(active/enabled)이나 설정 파일 읽기 불가(/etc/named.conf)"
+  current_state="BIND 사용(active/enabled)이나 설정 파일 읽기 불가(/etc/bind/named.conf 또는 /etc/named.conf)"
   printf "%s\n%s\n" "$status" "$current_state"
   exit 0
 fi
@@ -92,7 +98,6 @@ global_restrictive=false
 global_uncertain=false
 
 if [[ -n "$global_allow_line" ]]; then
-  # 단일 라인에 닫는 "};"가 없으면(멀티라인) 불확실 -> 수동 확인
   if ! echo "$global_allow_line" | grep -Eq '\};[[:space:]]*$'; then
     global_uncertain=true
   else
@@ -110,7 +115,6 @@ fi
 
 # -----------------------------
 # 3) zone(type master)별 allow-transfer 점검
-#    - 파싱 안정성을 위해 awk에서 zone 단위로 라인을 수집하고 결과를 출력
 # -----------------------------
 zone_results="$(
   printf "%s\n" "$conf_nocomment" | awk '
@@ -120,22 +124,17 @@ zone_results="$(
     }
     /^[[:space:]]*zone[[:space:]]+"/ {
       inzone=1; brace=0; ismaster=0; allow_seen=0; allow_any=0; allow_uncertain=0;
-      # zone "name" IN { ...
       match($0,/zone[[:space:]]+"[^"]+"/);
       zname=substr($0,RSTART,RLENGTH);
     }
     inzone==1 {
-      # brace counting (rough but works well on -p output)
-      # count { and } on the line
       c1=gsub(/\{/,"{"); c2=gsub(/\}/,"}");
       brace += c1 - c2;
 
       if ($0 ~ /type[[:space:]]+master[[:space:]]*;/) ismaster=1;
 
-      # allow-transfer block detection
       if ($0 ~ /allow-transfer[[:space:]]*\{/) {
         allow_seen=1;
-        # if same line has "};" then we can inspect content; else uncertain
         if ($0 ~ /\};[[:space:]]*$/) {
           if ($0 ~ /\bany\b[[:space:]]*;/) allow_any=1;
         } else {
@@ -143,10 +142,8 @@ zone_results="$(
         }
       }
 
-      # end of zone: brace back to 0 and saw at least one closing }
       if (brace<=0 && $0 ~ /\};[[:space:]]*$/) {
         if (ismaster==1) {
-          # emit: Z|allow_seen|allow_any|allow_uncertain|zname
           printf("Z|%d|%d|%d|%s\n", allow_seen, allow_any, allow_uncertain, zname);
         }
         inzone=0; brace=0; ismaster=0; allow_seen=0; allow_any=0; allow_uncertain=0; zname="";
@@ -155,10 +152,8 @@ zone_results="$(
   '
 )"
 
-# 프로세스 치환으로 서브쉘 문제 방지
 while IFS= read -r line; do
   [[ -z "$line" ]] && continue
-  # line: Z|seen|any|uncertain|zone "name"
   seen="$(echo "$line" | awk -F'|' '{print $2}')"
   any="$(echo "$line" | awk -F'|' '{print $3}')"
   uncertain="$(echo "$line" | awk -F'|' '{print $4}')"
@@ -178,15 +173,12 @@ while IFS= read -r line; do
       vuln_reasons+=("${zname}: allow-transfer에 any 허용(취약)")
     fi
   else
-    # zone에 allow-transfer가 없으면 전역 정책으로 판단
     if [[ "$global_any" == true ]]; then
       vuln_zones=$((vuln_zones + 1))
       vuln_reasons+=("${zname}: zone별 allow-transfer 미설정 + 전역 allow-transfer any(취약)")
     elif [[ "$global_restrictive" == true ]]; then
-      # 전역 제한이 있으면 zone 미설정도 양호로 간주
       :
     else
-      # 전역에 allow-transfer가 아예 없거나(또는 파싱 불가) 제한 근거가 부족
       if [[ "$global_uncertain" == true ]]; then
         manual_zones=$((manual_zones + 1))
         manual_reasons+=("${zname}: zone별 allow-transfer 미설정 + 전역 allow-transfer 불확실(수동 확인)")
@@ -207,7 +199,6 @@ if (( master_zones == 0 )); then
 
 elif (( vuln_zones > 0 )); then
   status="취약"
-  # 사유는 400자 내로 요약
   msg="$(printf "%s; " "${vuln_reasons[@]}")"
   msg="${msg%"; "}"
   current_state="취약 존 발견(${vuln_zones}/${master_zones}): ${msg:0:400}"
