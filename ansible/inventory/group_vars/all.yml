@@ -1,9 +1,6 @@
 ---
 # 모든 호스트 공통 변수
 
-# 결과 파일 저장 경로
-check_result_file: /var/log/security/check_result.json
-
 # 전체 점검 항목 (U-01 ~ U-67)
 all_checks: [U-01, U-02, U-03, U-04, U-05, U-06, U-07, U-08, U-09, U-10, 
             U-11, U-12, U-13, U-14, U-15, U-16, U-17, U-18, U-19, U-20, 
@@ -13,5 +10,11 @@ all_checks: [U-01, U-02, U-03, U-04, U-05, U-06, U-07, U-08, U-09, U-10,
             U-51, U-52, U-53, U-54, U-55, U-56, U-57, U-58, U-59, U-60, 
             U-61, U-62, U-63, U-64, U-65, U-66, U-67]
 
-# 결과 디렉토리 (없으면 생성)
-result_dir: /var/log/security
+# ========== 자동조치(Automated Action) 설정 ==========
+
+# 자동조치 대상 항목 목록 (18개)
+all_action_checks: [U-01, U-03, U-04, U-12, U-13, U-16, U-18, U-19,
+                    U-21, U-22, U-30, U-34, U-41, U-43, U-44, U-52, U-62, U-63]
+
+# 대상 서버 백업 경로 (조치 전 원본 백업)
+action_backup_base_dir: /var/backup/security_action
