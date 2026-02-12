@@ -1,12 +1,8 @@
-import { useNavigate } from "react-router-dom";
 import { AppHeader } from "./Header";
 import { useMemo, useState, useEffect } from "react";
 import {
   Shield,
   Terminal,
-  Clock,
-  Wifi,
-  WifiOff,
   Search,
   Play,
   ArrowRight,
@@ -36,29 +32,18 @@ type ScanHistoryItem = {
   };
 };
 
+
 type ScanHomePageProps = {
-  // 이력 클릭 시 상세 페이지로 이동하는 핸들러
   onOpenHistory?: (historyId: string) => void;
-
-  // 서버 단일 진단 실행
   onScanServer?: (serverId: string) => Promise<void> | void;
-
-  // 전체 서버 진단 실행
   onScanAll?: () => Promise<void> | void;
 
-  // (옵션) 외부에서 주입하고 싶으면 사용
   servers?: Server[];
   histories?: ScanHistoryItem[];
-};
 
-const DEFAULT_SERVERS: Server[] = [
-  { id: "server-01", name: "Rocky9-01", ip: "192.168.1.101", os: "Rocky9" },
-  { id: "server-02", name: "Rocky9-02", ip: "192.168.1.102", os: "Rocky9" },
-  { id: "server-03", name: "Rocky10-01", ip: "192.168.1.201", os: "Rocky10" },
-  { id: "server-04", name: "Rocky10-02", ip: "192.168.1.202", os: "Rocky10" },
-  { id: "server-05", name: "Ubuntu24-01", ip: "192.168.1.301", os: "Ubuntu24" },
-  { id: "server-06", name: "Ubuntu24-02", ip: "192.168.1.302", os: "Ubuntu24" },
-];
+  historyLoading?: boolean;
+  historyError?: string | null;
+};
 
 
 
@@ -105,24 +90,20 @@ function statusColor(status: ScanStatus, isDark: boolean) {
 }
 
 export function ScanHomePage(props: ScanHomePageProps) {
-  const navigate = useNavigate();
+
   const [isDarkMode, setIsDarkMode] = useState(true);
- // const [isOnline] = useState<boolean>(typeof navigator !== "undefined" ? navigator.onLine : true);
-
-  const [currentTime, setCurrentTime] = useState(new Date());
-    const [isOnline, setIsOnline] = useState(
-    typeof navigator !== "undefined" ? navigator.onLine : true
-    );
-
+  const handleOpenHistory = (historyId: string) => {
+    props.onOpenHistory?.(historyId);
+  };
 
       // 로딩(버튼 눌렀을 때) 표시용
   const [busyServerId, setBusyServerId] = useState<string | null>(null);
   const [busyAll, setBusyAll] = useState(false);
 
-  // 홈 화면 이력(API)
-  const [histories, setHistories] = useState<ScanHistoryItem[]>(props.histories ?? []);
-  const [historyLoading, setHistoryLoading] = useState(false);
-  const [historyError, setHistoryError] = useState<string | null>(null);
+
+  const histories = props.histories ?? [];
+  const historyLoading = props.historyLoading ?? false;
+  const historyError = props.historyError ?? null;
 
 
 
@@ -130,73 +111,7 @@ export function ScanHomePage(props: ScanHomePageProps) {
   const [serverFilter, setServerFilter] = useState<string>("전체");
   const [statusFilter, setStatusFilter] = useState<ScanStatus | "전체">("전체");
 
-  const servers = props.servers ?? DEFAULT_SERVERS;
-
-
-    // 실시간 시계
-    useEffect(() => {
-    const timer = setInterval(() => setCurrentTime(new Date()), 1000);
-    return () => clearInterval(timer);
-    }, []);
-
-    // 온라인/오프라인 감지
-    useEffect(() => {
-    const handleOnline = () => setIsOnline(true);
-    const handleOffline = () => setIsOnline(false);
-
-    window.addEventListener("online", handleOnline);
-    window.addEventListener("offline", handleOffline);
-
-    return () => {
-        window.removeEventListener("online", handleOnline);
-        window.removeEventListener("offline", handleOffline);
-    };
-    }, []);
-
-
-        // 홈 화면 이력 불러오기
-    useEffect(() => {
-      // 외부에서 histories를 주입하면(API 호출 스킵)
-      if (props.histories) {
-        setHistories(props.histories);
-        return;
-      }
-
-      let alive = true;
-
-      (async () => {
-        try {
-          setHistoryLoading(true);
-          setHistoryError(null);
-
-          const res = await fetch("/api/v1/home", {
-            method: "GET",
-            headers: { accept: "application/json" },
-          });
-
-          if (!res.ok) throw new Error(`GET /api/v1/home 실패: ${res.status}`);
-
-          const data: ScanHistoryItem[] = await res.json();
-          if (!alive) return;
-
-          setHistories(data ?? []);
-        } catch (e: any) {
-          if (!alive) return;
-          setHistoryError(e?.message ?? "홈 이력 조회 실패");
-          setHistories([]);
-        } finally {
-          if (!alive) return;
-          setHistoryLoading(false);
-        }
-      })();
-
-      return () => {
-        alive = false;
-      };
-    }, [props.histories]);
-
-
-
+  const servers = props.servers ?? [];
 
 
 
@@ -206,10 +121,6 @@ export function ScanHomePage(props: ScanHomePageProps) {
   const textPrimary = isDarkMode ? "text-gray-300" : "text-gray-900";
   const textSecondary = isDarkMode ? "text-gray-500" : "text-gray-600";
   const hoverBg = isDarkMode ? "hover:bg-zinc-900/50" : "hover:bg-gray-100";
-
-  //const now = useMemo(() => new Date(), []);
-  //const timeLabel = `${pad2(now.getHours())}:${pad2(now.getMinutes())}:${pad2(now.getSeconds())}`;
-  const timeLabel = `${pad2(currentTime.getHours())}:${pad2(currentTime.getMinutes())}:${pad2(currentTime.getSeconds())}`;
 
 
   const latestByServer = useMemo(() => {
@@ -251,18 +162,7 @@ export function ScanHomePage(props: ScanHomePageProps) {
     return { total, done, running, failed };
   }, [histories]);
 
-  //const handleOpenHistory = (historyId: string) => {
-   // if (props.onOpenHistory) props.onOpenHistory(historyId);
-   // else {
-      // 라우터 연결 전 임시 동작
-    //  console.log("open history:", historyId);
-   // }
-  //};
   
-
-  const handleOpenHistory = (historyId: string) => {
-  navigate(`/dashboard/report/${historyId}`);
-  };
 
 
   const handleScanServer = async (serverId: string) => {
@@ -291,9 +191,8 @@ export function ScanHomePage(props: ScanHomePageProps) {
           <AppHeader
             isDarkMode={isDarkMode}
             onToggleDarkMode={() => setIsDarkMode(!isDarkMode)}
-            currentTime={currentTime}
-            isOnline={isOnline}
-            />
+          />
+
 
 
 
