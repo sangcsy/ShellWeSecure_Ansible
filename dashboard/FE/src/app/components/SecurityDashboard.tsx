@@ -109,7 +109,7 @@ export function SecurityDashboard() {
   const [currentTime, setCurrentTime] = useState(new Date());
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [scanStatus, setScanStatus] = useState<"완료" | "진행중" | "대기중">("완료");
-  const [selectedServer, setSelectedServer] = useState<string>("server-01");
+  const [selectedServer, setSelectedServer] = useState<string>("rocky9-server1");
   const [isRemediationOpen, setIsRemediationOpen] = useState(false);
 
 
@@ -162,12 +162,12 @@ export function SecurityDashboard() {
 
 
   const servers = [
-    { id: "server-01", name: "웹서버-01", ip: "192.168.1.101", os: "Ubuntu 22.04" },
-    { id: "server-02", name: "웹서버-02", ip: "192.168.1.102", os: "CentOS 7" },
-    { id: "server-03", name: "DB서버-01", ip: "192.168.1.201", os: "Ubuntu 22.04" },
-    { id: "server-04", name: "DB서버-02", ip: "192.168.1.202", os: "RHEL 8" },
-    { id: "server-05", name: "앱서버-01", ip: "192.168.1.301", os: "Ubuntu 20.04" },
-    { id: "server-06", name: "앱서버-02", ip: "192.168.1.302", os: "Debian 11" }
+    { id: "rocky9-server1", name: "rocky9-server1", ip: "192.168.1.101", os: "Rocky9" },
+    { id: "rocky9-server2", name: "rocky9-server2", ip: "192.168.1.102", os: "Rocky9" },
+    { id: "rocky10-server1", name: "rocky10-server1", ip: "192.168.1.201", os: "Rocky10" },
+    { id: "rocky10-server2", name: "rocky10-server2", ip: "192.168.1.202", os: "Rocky10" },
+    { id: "ubuntu24-server1", name: "ubuntu24-server1", ip: "192.168.1.301", os: "Ubuntu24" },
+    { id: "ubuntu24-server2", name: "ubuntu24-server2", ip: "192.168.1.302", os: "Ubuntu24" },
   ];
 
   const currentServer = servers.find(s => s.id === selectedServer);
