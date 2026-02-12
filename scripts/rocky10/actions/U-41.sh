@@ -27,12 +27,10 @@ if command -v systemctl >/dev/null 2>&1; then
     if systemctl is-active --quiet "${svc}.service" 2>/dev/null; then
       service_running=true
       found_service="${svc}.service"
-      break
     fi
     if systemctl is-enabled --quiet "${svc}.service" 2>/dev/null; then
       service_enabled=true
-      found_service="${svc}.service"
-      break
+      [[ -z "$found_service" ]] && found_service="${svc}.service"
     fi
   done
 fi
