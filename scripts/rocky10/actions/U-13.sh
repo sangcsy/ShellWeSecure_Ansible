@@ -4,9 +4,9 @@
 # 자동조치: U-13
 # 항목명: 안전한 비밀번호 암호화 알고리즘 사용
 # 조치 내용:
-#   1) /etc/login.defs에서 ENCRYPT_METHOD SHA512 설정
+#   1) /etc/login.defs에서 ENCRYPT_METHOD YESCRYPT 설정
 #   2) PAM 설정(/etc/pam.d/system-auth, password-auth)에서
-#      pam_unix.so의 암호화 알고리즘을 sha512로 변경
+#      pam_unix.so의 암호화 알고리즘을 yescrypt로 변경
 #   주의: 기존 취약 해시 계정은 비밀번호 재설정 필요 (자동조치 범위 밖)
 #
 # 사용법: U-13.sh <MODE> <BACKUP_DIR>
@@ -23,7 +23,7 @@ BACKUP_DIR="${2:-}"
 LOGIN_DEFS="/etc/login.defs"
 PAM_FILES=(/etc/pam.d/system-auth /etc/pam.d/password-auth)
 WEAK_ALGOS="md5|bigcrypt|blowfish"
-TARGET_ALGO="sha512"
+TARGET_ALGO="yescrypt"
 
 # ========== STEP 1: Pre-check ==========
 if [[ ! -f "$LOGIN_DEFS" ]]; then
@@ -75,7 +75,7 @@ for pf in "${PAM_FILES[@]}"; do
 done
 
 if [[ "$login_defs_ok" == true && ${#pam_vuln_files[@]} -eq 0 && ${#pam_no_algo_files[@]} -eq 0 ]]; then
-  printf "%s\n%s\n" "조치불필요" "ENCRYPT_METHOD=${current_method}, PAM sha512 설정 양호 (이미 안전한 알고리즘)"
+  printf "%s\n%s\n" "조치불필요" "ENCRYPT_METHOD=${current_method}, PAM 안전한 알고리즘 설정 양호 (이미 안전한 알고리즘)"
   exit 0
 fi
 
@@ -83,7 +83,7 @@ fi
 if [[ "$MODE" == "dry-run" ]]; then
   changes=""
   if [[ "$login_defs_ok" == false ]]; then
-    changes="login.defs ENCRYPT_METHOD ${current_method:-미설정}→SHA512"
+    changes="login.defs ENCRYPT_METHOD ${current_method:-미설정}→YESCRYPT"
   fi
   for detail in "${pam_vuln_details[@]}"; do
     changes="${changes:+$changes; }${detail}→${TARGET_ALGO}"
@@ -127,18 +127,18 @@ fi
 # 4-1) login.defs 수정
 if [[ "$login_defs_ok" == false ]]; then
   if grep -qE '^[[:space:]]*#?[[:space:]]*ENCRYPT_METHOD' "$LOGIN_DEFS"; then
-    sed -i 's/^[[:space:]]*#\?[[:space:]]*ENCRYPT_METHOD.*/ENCRYPT_METHOD SHA512/' "$LOGIN_DEFS"
+    sed -i 's/^[[:space:]]*#\?[[:space:]]*ENCRYPT_METHOD.*/ENCRYPT_METHOD YESCRYPT/' "$LOGIN_DEFS"
   else
-    echo "ENCRYPT_METHOD SHA512" >> "$LOGIN_DEFS"
+    echo "ENCRYPT_METHOD YESCRYPT" >> "$LOGIN_DEFS"
   fi
 fi
 
-# 4-2) PAM 취약 알고리즘 → sha512 교체
+# 4-2) PAM 취약 알고리즘 → yescrypt 교체
 for pf in "${pam_vuln_files[@]}"; do
   sed -i -E "/pam_unix\.so/s/\b(md5|bigcrypt|blowfish)\b/${TARGET_ALGO}/gI" "$pf" 2>/dev/null
 done
 
-# 4-3) PAM에 알고리즘 미지정 → sha512 추가
+# 4-3) PAM에 알고리즘 미지정 → yescrypt 추가
 for pf in "${pam_no_algo_files[@]}"; do
   sed -i -E "/pam_unix\.so/s/(pam_unix\.so)/\1 ${TARGET_ALGO}/" "$pf" 2>/dev/null
 done

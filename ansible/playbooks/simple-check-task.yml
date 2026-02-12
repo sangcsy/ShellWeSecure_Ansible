@@ -34,3 +34,8 @@
       'CURRENT_STATE': (parsed_lines[1] | default('N/A')) if (script_stat.stat.exists and parsed_lines is defined and parsed_lines | length > 1) else ('N/A' if script_stat.stat.exists else 'Script file does not exist')
     } ] }}"
   become: no
+
+- name: "{{ code }} 점검 결과"
+  debug:
+    msg: "{{ code }}: {{ 'true' if (parsed_lines[0] | default('CHECK_FAIL')) in ['양호', '취약', '수동 확인 필요', '점검 불가'] else 'false' }}"
+  become: no

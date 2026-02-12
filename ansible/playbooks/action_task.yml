@@ -25,17 +25,6 @@
 # ========== 긴급 중단 체크 ==========
 - name: "[긴급 중단] 대상 서버 부하 임계치 초과 확인"
   block:
-    - name: 임계치 초과 감지
-      debug:
-        msg:
-          - "경고: 대상 서버 부하 임계치 초과!"
-          - "현재 상태: CPU {{ pre_cpu }}%, MEM {{ pre_mem }}%, LOAD {{ pre_load }}"
-          - "조치 {{ code }}를 건너뜁니다."
-      when: >
-        pre_cpu | float > max_cpu_threshold | float or
-        pre_mem | float > max_memory_threshold | float or
-        pre_load | float > max_load_average | float
-
     - name: 긴급 중단 플래그 설정
       set_fact:
         emergency_stopped: true
@@ -179,6 +168,11 @@
           'ACTION_DETAIL': (action_output_lines[1] | default('N/A')) if (action_script_stat.stat.exists and action_output_lines is defined and action_output_lines | length > 1) else ('N/A' if action_script_stat.stat.exists else 'Action script file does not exist')
         } ] }}"
 
+    # 조치 결과 출력
+    - name: "{{ code }} 조치 결과"
+      debug:
+        msg: "{{ code }}: {{ 'true' if (action_output_lines[0] | default('조치실패')) in ['조치완료', '조치불필요', '조치실패', '롤백완료', 'DRY-RUN'] else 'false' }}"
+
   when: >
     not emergency_stopped and (
     pre_cpu | float <= max_cpu_threshold | float and
@@ -187,3 +181,14 @@
     ) and (
     not (action_approval_mode | bool and action_mode == 'apply' and approval_input is defined and approval_input.user_input is defined and approval_input.user_input | lower == 's')
     )
+
+# ========== 긴급 중단/승인 스킵된 항목 결과 출력 ==========
+- name: "{{ code }} 조치 스킵됨"
+  debug:
+    msg: "{{ code }}: false"
+  when: >
+    emergency_stopped or
+    (pre_cpu | float > max_cpu_threshold | float or
+    pre_mem | float > max_memory_threshold | float or
+    pre_load | float > max_load_average | float) or
+    (action_approval_mode | bool and action_mode == 'apply' and approval_input is defined and approval_input.user_input is defined and approval_input.user_input | lower == 's')

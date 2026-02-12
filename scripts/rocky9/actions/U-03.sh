@@ -3,7 +3,9 @@
 ################################################################################
 # 자동조치: U-03
 # 항목명: 계정 잠금 임계값 설정
-# 조치 내용: /etc/security/faillock.conf에 deny=5 설정
+# 조치 내용:
+#   1) /etc/security/faillock.conf에 deny=5 설정
+#   2) authselect enable-feature with-faillock 실행 (PAM에 pam_faillock 활성화)
 #
 # 사용법: U-03.sh <MODE> <BACKUP_DIR>
 #   MODE: "apply" | "dry-run"
@@ -35,29 +37,44 @@ get_conf_value() {
 }
 
 # ========== STEP 1: Pre-check ==========
-# authselect with-faillock 확인
-authselect_has_faillock=0
+has_authselect=false
+authselect_has_faillock=false
+authselect_profile=""
+
 if command -v authselect >/dev/null 2>&1; then
+  has_authselect=true
+  authselect_profile="$(authselect current 2>/dev/null | head -1)"
   if authselect current 2>/dev/null | grep -qE 'with-faillock'; then
-    authselect_has_faillock=1
+    authselect_has_faillock=true
   fi
 fi
 
+faillock_conf_ok=false
+current_deny=""
 if [[ -f "$FAILLOCK_CONF" ]]; then
   current_deny="$(get_conf_value "$FAILLOCK_CONF" "deny")"
   if is_int "$current_deny" && [[ "$current_deny" -ge 1 && "$current_deny" -le 10 ]]; then
-    if [[ "$authselect_has_faillock" -eq 1 ]]; then
-      printf "%s\n%s\n" "조치불필요" "faillock.conf deny=${current_deny} (이미 기준 충족, authselect with-faillock 활성)"
-      exit 0
-    fi
+    faillock_conf_ok=true
   fi
+fi
+
+if [[ "$faillock_conf_ok" == true && "$authselect_has_faillock" == true ]]; then
+  printf "%s\n%s\n" "조치불필요" "faillock.conf deny=${current_deny}, authselect with-faillock 활성 (이미 기준 충족)"
+  exit 0
 fi
 
 # ========== STEP 2: Dry-run ==========
 if [[ "$MODE" == "dry-run" ]]; then
-  changes="faillock.conf에 deny=${REQUIRED_DENY} 설정"
-  [[ "$authselect_has_faillock" -eq 0 ]] && changes="${changes}; authselect with-faillock 활성화 필요 (수동 확인)"
-  printf "%s\n%s\n" "DRY-RUN" "변경 예정: ${changes} (현재: deny=${current_deny:-미설정})"
+  changes=""
+  if [[ "$faillock_conf_ok" == false ]]; then
+    changes="faillock.conf에 deny=${REQUIRED_DENY} 설정"
+  fi
+  if [[ "$has_authselect" == true && "$authselect_has_faillock" == false ]]; then
+    changes="${changes:+$changes; }authselect enable-feature with-faillock"
+  elif [[ "$has_authselect" == false ]]; then
+    changes="${changes:+$changes; }authselect 미설치 - PAM 수동 확인 필요"
+  fi
+  printf "%s\n%s\n" "DRY-RUN" "변경 예정: ${changes} (현재: deny=${current_deny:-미설정}, faillock=${authselect_has_faillock})"
   exit 0
 fi
 
@@ -67,55 +84,111 @@ if [[ -z "$BACKUP_DIR" ]]; then
   exit 0
 fi
 
-BACKUP_FILE="${BACKUP_DIR}/faillock_conf.bak"
+BACKUP_META="${BACKUP_DIR}/faillock.meta"
+{
+  echo "AUTHSELECT_HAD_FAILLOCK=${authselect_has_faillock}"
+  echo "FAILLOCK_CONF_EXISTED=$([[ -f "$FAILLOCK_CONF" ]] && echo true || echo false)"
+} > "$BACKUP_META"
+
 if [[ -f "$FAILLOCK_CONF" ]]; then
-  cp -p "$FAILLOCK_CONF" "$BACKUP_FILE" 2>/dev/null
+  cp -p "$FAILLOCK_CONF" "${BACKUP_DIR}/faillock_conf.bak" 2>/dev/null
 else
-  echo "# FILE_NOT_EXISTED" > "$BACKUP_FILE"
+  echo "# FILE_NOT_EXISTED" > "${BACKUP_DIR}/faillock_conf.bak"
 fi
 
-if [[ ! -f "$BACKUP_FILE" ]]; then
-  printf "%s\n%s\n" "조치실패" "백업 파일 생성 실패"
-  exit 0
+# PAM 파일 백업 (authselect가 변경할 파일들)
+if [[ "$has_authselect" == true && "$authselect_has_faillock" == false ]]; then
+  for pf in /etc/pam.d/system-auth /etc/pam.d/password-auth; do
+    if [[ -f "$pf" ]]; then
+      bak_name="$(basename "$pf").bak"
+      cp -p "$pf" "${BACKUP_DIR}/${bak_name}" 2>/dev/null
+    fi
+  done
 fi
 
 # ========== STEP 4: Apply fix ==========
-if [[ -f "$FAILLOCK_CONF" ]]; then
-  if grep -qE '^[[:space:]]*#?[[:space:]]*deny' "$FAILLOCK_CONF"; then
-    sed -i 's/^[[:space:]]*#\?[[:space:]]*deny[[:space:]]*=.*/deny = '"${REQUIRED_DENY}"'/' "$FAILLOCK_CONF"
+# 4-1) faillock.conf 설정
+if [[ "$faillock_conf_ok" == false ]]; then
+  if [[ -f "$FAILLOCK_CONF" ]]; then
+    if grep -qE '^[[:space:]]*#?[[:space:]]*deny' "$FAILLOCK_CONF"; then
+      sed -i 's/^[[:space:]]*#\?[[:space:]]*deny[[:space:]]*=.*/deny = '"${REQUIRED_DENY}"'/' "$FAILLOCK_CONF"
+    else
+      echo "deny = ${REQUIRED_DENY}" >> "$FAILLOCK_CONF"
+    fi
   else
-    echo "deny = ${REQUIRED_DENY}" >> "$FAILLOCK_CONF"
-  fi
-else
-  # faillock.conf가 없으면 생성
-  mkdir -p /etc/security 2>/dev/null
-  cat > "$FAILLOCK_CONF" << EOF
+    mkdir -p /etc/security 2>/dev/null
+    cat > "$FAILLOCK_CONF" << EOF
 # KISA U-03: 계정 잠금 임계값 설정 (자동조치 생성)
 deny = ${REQUIRED_DENY}
 unlock_time = 600
 EOF
+  fi
 fi
+
+# 4-2) authselect with-faillock 활성화
+authselect_enabled=false
+if [[ "$has_authselect" == true && "$authselect_has_faillock" == false ]]; then
+  if authselect enable-feature with-faillock 2>/dev/null; then
+    authselect_enabled=true
+  else
+    # --force 옵션으로 재시도 (수동 PAM 변경이 있는 경우)
+    if authselect enable-feature with-faillock --force 2>/dev/null; then
+      authselect_enabled=true
+    fi
+  fi
+fi
+
+echo "AUTHSELECT_ENABLED=${authselect_enabled}" >> "$BACKUP_META"
 
 # ========== STEP 5: Verify ==========
 new_deny="$(get_conf_value "$FAILLOCK_CONF" "deny")"
-
+deny_ok=false
 if is_int "$new_deny" && [[ "$new_deny" -ge 1 && "$new_deny" -le 10 ]]; then
-  extra_msg=""
-  if [[ "$authselect_has_faillock" -eq 0 ]]; then
-    extra_msg=". 주의: authselect with-faillock 미활성 - 수동 활성화 필요"
+  deny_ok=true
+fi
+
+new_authselect_faillock=false
+if [[ "$has_authselect" == true ]]; then
+  if authselect current 2>/dev/null | grep -qE 'with-faillock'; then
+    new_authselect_faillock=true
   fi
-  # 조치 완료 후 백업 파일 정리
-  rm -f "$BACKUP_FILE" 2>/dev/null
-  printf "%s\n%s\n" "조치완료" "faillock.conf deny=${new_deny} 설정 완료 (이전: ${current_deny:-미설정})${extra_msg}"
+fi
+
+if [[ "$deny_ok" == true && ("$new_authselect_faillock" == true || "$has_authselect" == false) ]]; then
+  detail="faillock.conf deny=${new_deny} 설정 완료 (이전: ${current_deny:-미설정})"
+  if [[ "$authselect_enabled" == true ]]; then
+    detail="${detail}, authselect with-faillock 활성화 완료"
+  elif [[ "$authselect_has_faillock" == true ]]; then
+    detail="${detail}, authselect with-faillock 기존 활성"
+  elif [[ "$has_authselect" == false ]]; then
+    detail="${detail}. 주의: authselect 미설치 - PAM에 pam_faillock 수동 설정 필요"
+  fi
+  printf "%s\n%s\n" "조치완료" "$detail"
   exit 0
 fi
 
 # ========== Rollback ==========
-if grep -q "FILE_NOT_EXISTED" "$BACKUP_FILE" 2>/dev/null; then
+# authselect with-faillock 비활성화 (우리가 활성화한 경우만)
+if [[ "$authselect_enabled" == true ]]; then
+  authselect disable-feature with-faillock 2>/dev/null || \
+    authselect disable-feature with-faillock --force 2>/dev/null
+fi
+
+# PAM 파일 복원
+for pf in system-auth password-auth; do
+  if [[ -f "${BACKUP_DIR}/${pf}.bak" ]]; then
+    cp -p "${BACKUP_DIR}/${pf}.bak" "/etc/pam.d/${pf}" 2>/dev/null
+  fi
+done
+
+# faillock.conf 복원
+if grep -q "FILE_NOT_EXISTED" "${BACKUP_DIR}/faillock_conf.bak" 2>/dev/null; then
   rm -f "$FAILLOCK_CONF" 2>/dev/null
 else
-  cp -p "$BACKUP_FILE" "$FAILLOCK_CONF" 2>/dev/null
+  cp -p "${BACKUP_DIR}/faillock_conf.bak" "$FAILLOCK_CONF" 2>/dev/null
 fi
+
 # 롤백 완료 후 백업 파일 정리
-rm -f "$BACKUP_FILE" 2>/dev/null
-printf "%s\n%s\n" "롤백완료" "검증 실패로 롤백 수행 (deny=${new_deny:-확인불가})"
+rm -f "${BACKUP_DIR}/faillock_conf.bak" "${BACKUP_DIR}/system-auth.bak" "${BACKUP_DIR}/password-auth.bak" "$BACKUP_META" 2>/dev/null
+
+printf "%s\n%s\n" "롤백완료" "검증 실패로 롤백 수행 (deny=${new_deny:-확인불가}, faillock=${new_authselect_faillock})"

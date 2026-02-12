@@ -1,11 +1,46 @@
 ---
-- name: 보안 점검 자동화 (스크립트 배포 없이 실행)
+- name: 보안 점검 자동화 (간소화 버전)
   hosts: all
+  gather_facts: no
   vars:
     check_list: "{{ target_codes.split(',') if target_codes is defined else all_checks }}"
     local_script_dir: "{{ playbook_dir }}/../../scripts/{{ os_type }}{{ os_version }}"
+    run_timestamp: "{{ lookup('pipe', 'date +%Y-%m-%d-%H-%M-%S') }}"
 
   tasks:
+    # ========== 연결 테스트 ==========
+    - name: 대상 서버 연결 테스트
+      wait_for_connection:
+        timeout: 10
+      register: connection_test
+      ignore_errors: yes
+
+    - name: 연결 실패 시 결과 파일 생성
+      block:
+        - name: 연결 실패 결과 JSON 저장
+          copy:
+            dest: "{{ lookup('env', 'RESULT_PATH') }}/{{ inventory_hostname }}_{{ run_timestamp }}.json"
+            content: "{{ {
+              'TIMESTAMP': run_timestamp,
+              'HOSTNAME': inventory_hostname,
+              'CONNECTION_STATUS': 'UNREACHABLE',
+              'ERROR': 'Failed to connect to target server',
+              'CHECK_COUNT': 0,
+              'RESULTS': []
+            } | to_nice_json(ensure_ascii=False) }}"
+            mode: '0644'
+          delegate_to: localhost
+          become: no
+
+        - name: 플레이북 종료
+          meta: end_host
+      when: connection_test is failed
+
+    # ========== Facts 수집 ==========
+    - name: Facts 수집
+      setup:
+      when: connection_test is succeeded
+
     - name: 필수 변수 검증
       assert:
         that:
@@ -13,7 +48,7 @@
           - os_type is defined
           - os_version is defined
         fail_msg: "필수 변수가 정의되지 않았습니다. group_vars를 확인하세요."
-      become: no  # ← 추가
+      become: no
 
     - name: 로컬 스크립트 디렉토리 존재 확인
       stat:
@@ -22,25 +57,18 @@
       register: local_dir_stat
       become: no
       vars:
-        ansible_become: no  # ← 명시적으로 become 비활성화
+        ansible_become: no
 
     - name: 스크립트 디렉토리 없을 시 중단
       fail:
         msg: "로컬 스크립트 디렉토리가 없습니다: {{ local_script_dir }}"
       when: not local_dir_stat.stat.exists
-      become: no  # ← 추가
-
-    - name: 결과 디렉토리 생성 (대상 서버)
-      file:
-        path: "{{ result_dir }}"
-        state: directory
-        mode: '0755'
-      become: yes
+      become: no
 
     - name: 결과 변수 초기화
       set_fact:
         results: []
-      become: no  # ← 추가
+      become: no
 
     - name: 보안 점검 실행 (반복)
       include_tasks: simple-check-task.yml
@@ -48,34 +76,19 @@
       loop_control:
         loop_var: code
 
-    - name: 결과 JSON 파일 저장 (대상 서버)
+    # ========== 결과 저장 ==========
+    - name: 결과 JSON 저장
       copy:
-        dest: "{{ check_result_file }}"
+        dest: "{{ lookup('env', 'RESULT_PATH') }}/{{ inventory_hostname }}_{{ run_timestamp }}.json"
         content: "{{ {
-          'TIMESTAMP': ansible_date_time.iso8601,
+          'TIMESTAMP': run_timestamp,
           'HOSTNAME': inventory_hostname,
           'OS_TYPE': os_type,
           'OS_VERSION': os_version,
+          'CONNECTION_STATUS': 'CONNECTED',
           'CHECK_COUNT': results | length,
           'RESULTS': results
         } | to_nice_json(ensure_ascii=False) }}"
         mode: '0644'
-      become: yes
-
-    - name: 결과 JSON을 Ansible 서버로 가져오기
-      fetch:
-        src: "{{ check_result_file }}"
-        dest: "{{ lookup('env', 'RESULT_PATH') | default(playbook_dir + '/../../docs/results', true) }}/{{ inventory_hostname }}_{{ ansible_date_time.date }}.json"
-        flat: yes
-      become: yes
-    
-    - name: 점검 결과 요약 출력
-      debug:
-        msg: |
-          ========================================
-          점검 완료: {{ inventory_hostname }}
-          OS: {{ os_type }} {{ os_version }}
-          점검 항목 수: {{ results | length }}
-          로컬 결과: {{ playbook_dir }}/results/{{ inventory_hostname }}_{{ ansible_date_time.date }}.json
-          ========================================
-      become: no  # ← 추가
+      delegate_to: localhost
+      become: no
