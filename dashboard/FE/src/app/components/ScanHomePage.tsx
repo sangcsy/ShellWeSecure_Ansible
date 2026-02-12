@@ -542,7 +542,7 @@ useEffect(() => {
                             <td className="py-2 px-3">
                               <div className={textPrimary}>{h.serverName}</div>
                               <div className={`text-[10px] ${textSecondary}`}>
-                                {servers.find((s) => s.id === h.serverId)?.ip ?? "-"}
+                                {servers.find((s) => s.name === h.serverName)?.ip ?? "-"}
                               </div>
                             </td>
                             <td className="py-2 px-3">

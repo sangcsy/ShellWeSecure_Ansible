@@ -38,7 +38,6 @@ const SERVERS: Server[] = [
 
 
 export default function ScanHomeContainer() {
-  const [polling, setPolling] = useState(false);
   const [histories, setHistories] = useState<ScanHistoryItem[]>([]);
   const navigate = useNavigate();
   const onOpenHistory = useCallback((historyId: string) => {
