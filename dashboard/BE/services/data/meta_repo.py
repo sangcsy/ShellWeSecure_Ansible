@@ -65,7 +65,18 @@ class MetadataLoader:
     
 if __name__ == "__main__":
     loader = MetadataLoader()
-    sample_code = "U-01"
-    info = loader.get_info(sample_code)
-    print(f"Metadata for {sample_code}: {info}")
-    print(BE_DIR)
+    # sample_code = "U-01"
+    # info = loader.get_info(sample_code)
+    # print(f"Metadata for {sample_code}: {info}")
+    # print(BE_DIR)
+
+    prev_type = ""
+    for key in range(68):
+        sample_code = "U-" + f"{key:02d}"
+        info = loader.get_info(sample_code)
+        if(info.get('항목 중요도') == "상"):
+            print(f'"{sample_code}",', end=' ')
+            
+            if prev_type != "" and prev_type != info.get('분류'):
+                print( f"# {prev_type}" )
+            prev_type = info.get('분류')
