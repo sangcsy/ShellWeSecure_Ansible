@@ -4,6 +4,7 @@ import os
 import json
 from pathlib import Path
 from dotenv import dotenv_values # .env 파일 로드용
+from services.log_service import append_log
 
 # --- 경로 설정 ---
 # 현재 파일: .../dashboard/BE/services/ansible_runner.py
@@ -49,6 +50,8 @@ def run_ansible_playbook(server_name: str):
 
     print(f"🚀 [Ansible] 진단 시작: {server_name}")
     print(f"📂 실행 위치: {ANSIBLE_DIR}")
+    print("📝 진단 요청 로그 기록 중...")
+    append_log(server_name, "REQUESTED", "전체 진단 작업 시작")
     # (디버깅용) 해당 서버의 IP가 환경 변수에 잘 들어갔는지 확인
     # 예: ROCKY9_S1_IP 같은 변수가 있는지 체크
     # print(f"🔍 환경 변수 체크: {my_env.get('ROCKY9_S1_IP', 'NOT FOUND')}")
@@ -89,6 +92,9 @@ def run_all_diagnostics_task():
 
     print(f"📢 전체 서버 진단 시작 (총 {len(all_servers)}대)")
     print(f"📋 대상 목록: {', '.join(all_servers)}")
+    print("📝 진단 요청 로그 기록 중...")
+    for server in all_servers:
+        append_log(server, "REQUESTED", "전체 진단 작업 시작")
 
     # 2. .env 환경 변수 로드 (기존 로직 유지)
     my_env = os.environ.copy()

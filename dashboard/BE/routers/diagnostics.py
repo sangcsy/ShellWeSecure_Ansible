@@ -1,6 +1,11 @@
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 from pydantic import BaseModel
+from typing import List
+
 from services.ansible_runner import run_ansible_playbook, get_ansible_server_list, run_all_diagnostics_task
+from services.history_service import get_server_latest_history
+
+from models.schemas import HistoryItem
 
 router = APIRouter(
     prefix="/api/v1",
@@ -46,3 +51,10 @@ async def run_all_diagnostics(background_tasks: BackgroundTasks):
         "target_count": len(servers),
         "targets": servers
     }
+
+@router.get("/diagnostics/status", response_model=List[HistoryItem])
+async def get_dashboard_status():
+    """
+    [대시보드 메인] 서버별 최신 진단 이력(HistoryItem) 리스트 반환
+    """
+    return get_server_latest_history()
