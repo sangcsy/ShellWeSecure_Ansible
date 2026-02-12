@@ -1,0 +1,189 @@
+---
+# ========== 대상 서버 실시간 모니터링 ==========
+
+- name: "[조치 전] 대상 서버 현재 부하 확인 ({{ code }})"
+  shell: |
+    #!/bin/bash
+    CPU=$(awk '{u=$2+$4; t=$2+$4+$5; if (NR==1){u1=u; t1=t;} else print ($2+$4-u1) * 100 / (t-t1) }' \
+          <(grep 'cpu ' /proc/stat) <(sleep 1;grep 'cpu ' /proc/stat) | awk '{printf "%.1f", $1}')
+    MEM=$(free | grep Mem | awk '{printf "%.1f", $3/$2 * 100.0}')
+    LOAD=$(cat /proc/loadavg | awk '{print $1}')
+    echo "CPU:$CPU"
+    echo "MEM:$MEM"
+    echo "LOAD:$LOAD"
+  register: pre_action_system
+  changed_when: false
+  failed_when: false
+  become: yes
+
+- name: "[조치 전] 부하 상태 파싱 및 타입 변환"
+  set_fact:
+    pre_cpu: "{{ (pre_action_system.stdout_lines | select('match', '^CPU:') | list | first | default('CPU:0.0') | regex_replace('^CPU:', '') | trim | float) }}"
+    pre_mem: "{{ (pre_action_system.stdout_lines | select('match', '^MEM:') | list | first | default('MEM:0.0') | regex_replace('^MEM:', '') | trim | float) }}"
+    pre_load: "{{ (pre_action_system.stdout_lines | select('match', '^LOAD:') | list | first | default('LOAD:0.0') | regex_replace('^LOAD:', '') | trim | float) }}"
+
+# ========== 긴급 중단 체크 ==========
+- name: "[긴급 중단] 대상 서버 부하 임계치 초과 확인"
+  block:
+    - name: 임계치 초과 감지
+      debug:
+        msg:
+          - "경고: 대상 서버 부하 임계치 초과!"
+          - "현재 상태: CPU {{ pre_cpu }}%, MEM {{ pre_mem }}%, LOAD {{ pre_load }}"
+          - "조치 {{ code }}를 건너뜁니다."
+      when: >
+        pre_cpu | float > max_cpu_threshold | float or
+        pre_mem | float > max_memory_threshold | float or
+        pre_load | float > max_load_average | float
+
+    - name: 긴급 중단 플래그 설정
+      set_fact:
+        emergency_stopped: true
+        emergency_trigger_state:
+          CPU: "{{ pre_cpu }}"
+          MEM: "{{ pre_mem }}"
+          LOAD: "{{ pre_load }}"
+          CHECK_CODE: "{{ code }}"
+      when: >
+        emergency_stop and (
+        pre_cpu | float > max_cpu_threshold | float or
+        pre_mem | float > max_memory_threshold | float or
+        pre_load | float > max_load_average | float
+        )
+
+    - name: 조치 스킵 (부하 높음)
+      set_fact:
+        action_results: "{{ action_results + [ {
+          'CHECK_CODE': code,
+          'ACTION_STATUS': 'SKIPPED',
+          'ACTION_DETAIL': 'Target server overloaded - action skipped for availability protection'
+        } ] }}"
+      when: >
+        pre_cpu | float > max_cpu_threshold | float or
+        pre_mem | float > max_memory_threshold | float or
+        pre_load | float > max_load_average | float
+
+  when: emergency_stop
+
+# ========== 항목별 승인 모드 ==========
+- name: "[승인 대기] {{ code }} 조치 승인 요청"
+  pause:
+    prompt: |
+      {{ code }} 조치를 실행하시겠습니까?
+      모드: {{ action_mode | upper }}
+      계속하려면 Enter, 이 항목을 스킵하려면 's' 입력 후 Enter:
+  register: approval_input
+  when:
+    - action_approval_mode | bool
+    - action_mode == 'apply'
+    - not emergency_stopped
+    - >
+      pre_cpu | float <= max_cpu_threshold | float and
+      pre_mem | float <= max_memory_threshold | float and
+      pre_load | float <= max_load_average | float
+
+- name: "[승인 모드] {{ code }} 스킵 처리"
+  set_fact:
+    action_results: "{{ action_results + [ {
+      'CHECK_CODE': code,
+      'ACTION_STATUS': 'SKIPPED',
+      'ACTION_DETAIL': 'User skipped this action in approval mode'
+    } ] }}"
+  when:
+    - action_approval_mode | bool
+    - action_mode == 'apply'
+    - not emergency_stopped
+    - approval_input is defined
+    - approval_input.user_input is defined
+    - approval_input.user_input | lower == 's'
+    - >
+      pre_cpu | float <= max_cpu_threshold | float and
+      pre_mem | float <= max_memory_threshold | float and
+      pre_load | float <= max_load_average | float
+
+# ========== 정상 조치 진행 ==========
+- name: "[조치 실행] {{ code }} 스크립트 실행"
+  block:
+    - name: 로컬 조치 스크립트 파일 존재 확인
+      stat:
+        path: "{{ local_action_dir }}/{{ code }}.sh"
+      delegate_to: localhost
+      register: action_script_stat
+      become: no
+      vars:
+        ansible_become: no
+
+    - name: 조치 스크립트 실행 (nice/ionice 적용)
+      script:
+        cmd: "{{ local_action_dir }}/{{ code }}.sh {{ action_mode }} {{ backup_dir }}"
+        executable: /bin/bash
+      register: action_output
+      changed_when: false
+      failed_when: false
+      when: action_script_stat.stat.exists
+      become: yes
+      environment:
+        NICE_LEVEL: "{{ script_nice_level }}"
+
+    # 조치 후 부하 확인
+    - name: "[조치 후] 대상 서버 부하 확인"
+      shell: |
+        #!/bin/bash
+        CPU=$(awk '{u=$2+$4; t=$2+$4+$5; if (NR==1){u1=u; t1=t;} else print ($2+$4-u1) * 100 / (t-t1) }' \
+              <(grep 'cpu ' /proc/stat) <(sleep 1;grep 'cpu ' /proc/stat) | awk '{printf "%.1f", $1}')
+        MEM=$(free | grep Mem | awk '{printf "%.1f", $3/$2 * 100.0}')
+        LOAD=$(cat /proc/loadavg | awk '{print $1}')
+        echo "CPU:$CPU"
+        echo "MEM:$MEM"
+        echo "LOAD:$LOAD"
+      register: post_action_system
+      changed_when: false
+      failed_when: false
+      become: yes
+
+    - name: "[조치 후] 부하 상태 파싱 및 타입 변환"
+      set_fact:
+        post_cpu: "{{ (post_action_system.stdout_lines | select('match', '^CPU:') | list | first | default('CPU:0.0') | regex_replace('^CPU:', '') | trim | float) }}"
+        post_mem: "{{ (post_action_system.stdout_lines | select('match', '^MEM:') | list | first | default('MEM:0.0') | regex_replace('^MEM:', '') | trim | float) }}"
+        post_load: "{{ (post_action_system.stdout_lines | select('match', '^LOAD:') | list | first | default('LOAD:0.0') | regex_replace('^LOAD:', '') | trim | float) }}"
+
+    # 모니터링 이력 기록
+    - name: 시스템 모니터링 이력 기록
+      set_fact:
+        system_monitoring: "{{ system_monitoring + [ {
+          'CHECK_CODE': code,
+          'TIMESTAMP': ansible_date_time.iso8601,
+          'BEFORE': {'CPU': pre_cpu, 'MEM': pre_mem, 'LOAD': pre_load},
+          'AFTER': {'CPU': post_cpu, 'MEM': post_mem, 'LOAD': post_load},
+          'DELTA': {
+            'CPU': ((post_cpu | float - pre_cpu | float) | round(2)),
+            'MEM': ((post_mem | float - pre_mem | float) | round(2)),
+            'LOAD': ((post_load | float - pre_load | float) | round(2))
+          }
+        } ] }}"
+
+    # 출력 파싱 (2줄: ACTION_STATUS, ACTION_DETAIL)
+    - name: 출력 라인 파싱
+      set_fact:
+        action_output_lines: "{{ action_output.stdout.split('\n') | select('string') | map('trim') | select | list }}"
+      when:
+        - action_script_stat.stat.exists
+        - action_output.stdout is defined
+
+    # 결과 수집
+    - name: 조치 결과 수집
+      set_fact:
+        action_results: "{{ action_results + [ {
+          'CHECK_CODE': code,
+          'ACTION_STATUS': (action_output_lines[0] | default('조치실패')) if (action_script_stat.stat.exists and action_output_lines is defined) else 'SCRIPT_NOT_FOUND',
+          'ACTION_DETAIL': (action_output_lines[1] | default('N/A')) if (action_script_stat.stat.exists and action_output_lines is defined and action_output_lines | length > 1) else ('N/A' if action_script_stat.stat.exists else 'Action script file does not exist')
+        } ] }}"
+
+  when: >
+    not emergency_stopped and (
+    pre_cpu | float <= max_cpu_threshold | float and
+    pre_mem | float <= max_memory_threshold | float and
+    pre_load | float <= max_load_average | float
+    ) and (
+    not (action_approval_mode | bool and action_mode == 'apply' and approval_input is defined and approval_input.user_input is defined and approval_input.user_input | lower == 's')
+    )

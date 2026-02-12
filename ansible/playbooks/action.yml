@@ -1,0 +1,356 @@
+---
+- name: OT 보안 자동조치 (대상 서버 가용성 최우선)
+  hosts: all
+  vars:
+    action_list: "{{ target_codes.split(',') if target_codes is defined else all_action_checks }}"
+    local_script_dir: "{{ playbook_dir }}/../../scripts/{{ os_type }}{{ os_version }}"
+    local_action_dir: "{{ local_script_dir }}/actions"
+
+    # ========== 조치 모드 설정 ==========
+    action_mode: "{{ mode | default('dry-run') }}"           # dry-run (기본) / apply
+    action_approval_mode: "{{ approval | default(false) }}"  # true 시 항목별 승인
+
+    # ========== OT 가용성 보호 설정 (점검보다 엄격) ==========
+    max_cpu_threshold: 40.0
+    max_memory_threshold: 60.0
+    max_load_average: 1.5
+    check_interval: 5
+    script_timeout: 60
+    script_nice_level: 19
+    script_ionice_class: 3
+    emergency_stop: true
+
+    # Slack 알림 설정 (선택사항)
+    slack_webhook_url: "SLACK_WEBHOOK_URL_REMOVED"
+    enable_slack_notification: true
+    # ======================================
+
+  tasks:
+    - name: 필수 변수 검증
+      assert:
+        that:
+          - all_action_checks is defined
+          - os_type is defined
+          - os_version is defined
+        fail_msg: "필수 변수가 정의되지 않았습니다."
+      become: no
+
+    - name: 로컬 조치 스크립트 디렉토리 존재 확인
+      stat:
+        path: "{{ local_action_dir }}"
+      delegate_to: localhost
+      register: local_action_dir_stat
+      become: no
+      vars:
+        ansible_become: no
+
+    - name: 조치 스크립트 디렉토리 없을 시 중단
+      fail:
+        msg: "로컬 조치 스크립트 디렉토리가 없습니다: {{ local_action_dir }}"
+      when: not local_action_dir_stat.stat.exists
+      become: no
+
+    - name: 결과 변수 초기화
+      set_fact:
+        action_results: []
+        emergency_stopped: false
+        system_monitoring: []
+        backup_timestamp: "{{ ansible_date_time.date | replace('-','') }}_{{ ansible_date_time.time | replace(':','') }}"
+      become: no
+
+    - name: 백업 디렉토리 경로 설정
+      set_fact:
+        backup_dir: "{{ action_backup_base_dir }}/{{ backup_timestamp }}"
+      become: no
+
+    # ========== 조치 모드 안내 ==========
+    - name: "[조치 모드] 현재 설정 안내"
+      debug:
+        msg:
+          - "╔════════════════════════════════════════════════════════╗"
+          - "║   자동조치 모드: {{ action_mode | upper }}"
+          - "║   승인 모드: {{ '활성' if action_approval_mode | bool else '비활성' }}"
+          - "║   대상 항목: {{ action_list | length }}개"
+          - "║   백업 경로: {{ backup_dir }}"
+          - "╚════════════════════════════════════════════════════════╝"
+
+    # ========== APPLY 모드 최종 확인 ==========
+    - name: "[APPLY 모드] 실제 시스템 변경 전 최종 확인"
+      pause:
+        prompt: |
+          ⚠️  APPLY 모드로 실행합니다. 실제 시스템이 변경됩니다.
+          대상 서버: {{ inventory_hostname }}
+          조치 항목: {{ action_list | join(', ') }}
+          백업 경로: {{ backup_dir }}
+          계속하려면 Enter, 중단하려면 Ctrl+C를 누르세요.
+      when: action_mode == 'apply'
+
+    # ========== 대상 서버 사전 점검 ==========
+    - name: "[대상 서버] 조치 시작 전 시스템 상태 확인"
+      shell: |
+        #!/bin/bash
+        CPU=$(awk '{u=$2+$4; t=$2+$4+$5; if (NR==1){u1=u; t1=t;} else print ($2+$4-u1) * 100 / (t-t1) }' \
+              <(grep 'cpu ' /proc/stat) <(sleep 2;grep 'cpu ' /proc/stat) | awk '{printf "%.1f", $1}')
+        MEM=$(free | grep Mem | awk '{printf "%.1f", $3/$2 * 100.0}')
+        LOAD=$(cat /proc/loadavg | awk '{print $1}')
+        echo "CPU:$CPU"
+        echo "MEM:$MEM"
+        echo "LOAD:$LOAD"
+      register: baseline_system
+      changed_when: false
+      failed_when: false
+      become: yes
+
+    - name: "[대상 서버] 기준선 시스템 상태 파싱 및 타입 변환"
+      set_fact:
+        baseline_cpu: "{{ (baseline_system.stdout_lines | select('match', '^CPU:') | list | first | default('CPU:0.0') | regex_replace('^CPU:', '') | trim | float) }}"
+        baseline_mem: "{{ (baseline_system.stdout_lines | select('match', '^MEM:') | list | first | default('MEM:0.0') | regex_replace('^MEM:', '') | trim | float) }}"
+        baseline_load: "{{ (baseline_system.stdout_lines | select('match', '^LOAD:') | list | first | default('LOAD:0.0') | regex_replace('^LOAD:', '') | trim | float) }}"
+
+    - name: "[대상 서버] 기준선 시스템 상태 출력"
+      debug:
+        msg:
+          - "╔════════════════════════════════════════════════════════╗"
+          - "║   대상 서버 조치 전 상태 ({{ inventory_hostname }})   "
+          - "╠════════════════════════════════════════════════════════╣"
+          - "║ CPU 사용률: {{ baseline_cpu }}%"
+          - "║ 메모리 사용률: {{ baseline_mem }}%"
+          - "║ Load Average: {{ baseline_load }}"
+          - "╠════════════════════════════════════════════════════════╣"
+          - "║ 임계치 설정 (점검보다 엄격):"
+          - "║   - CPU: {{ max_cpu_threshold }}% 이하 유지"
+          - "║   - 메모리: {{ max_memory_threshold }}% 이하 유지"
+          - "║   - Load: {{ max_load_average }} 이하 유지"
+          - "╚════════════════════════════════════════════════════════╝"
+
+    # ========== 사전 안전성 체크 ==========
+    - name: "[대상 서버] 사전 부하 상태 확인 및 플래그 설정"
+      set_fact:
+        pre_check_overloaded: true
+        emergency_stopped: true
+      when: >
+        baseline_cpu | float > max_cpu_threshold | float or
+        baseline_mem | float > max_memory_threshold | float or
+        baseline_load | float > max_load_average | float
+
+    - name: "[대상 서버] 사전 부하 상태 경고 메시지"
+      debug:
+        msg: |
+          대상 서버가 이미 고부하 상태입니다. 조치를 시작할 수 없습니다.
+          현재 상태: CPU {{ baseline_cpu }}%, MEM {{ baseline_mem }}%, LOAD {{ baseline_load }}
+          임계치: CPU {{ max_cpu_threshold }}%, MEM {{ max_memory_threshold }}%, LOAD {{ max_load_average }}
+      when: pre_check_overloaded is defined and pre_check_overloaded
+
+    # ========== 중요 프로세스 확인 ==========
+    - name: "[대상 서버] 보호할 중요 프로세스 목록 확인"
+      shell: |
+        ps aux | grep -E 'scada|plc|dcs|modbus|opc' | grep -v grep || echo "NONE"
+      register: critical_processes
+      changed_when: false
+      failed_when: false
+      become: yes
+
+    - name: "[대상 서버] 중요 프로세스 목록"
+      debug:
+        msg:
+          - "========== 보호 대상 프로세스 =========="
+          - "{{ critical_processes.stdout_lines }}"
+          - "========================================"
+
+    # ========== APPLY 모드: 백업 디렉토리 생성 ==========
+    - name: "[대상 서버] 백업 디렉토리 생성"
+      file:
+        path: "{{ backup_dir }}"
+        state: directory
+        mode: '0700'
+        owner: root
+      become: yes
+      when:
+        - action_mode == 'apply'
+        - not emergency_stopped
+        - not (pre_check_overloaded is defined and pre_check_overloaded)
+
+    # ========== 보안 자동조치 실행 ==========
+    - name: "[대상 서버] 보안 자동조치 실행 (부하 모니터링 포함)"
+      include_tasks: action_task.yml
+      loop: "{{ action_list }}"
+      loop_control:
+        loop_var: code
+        index_var: action_index
+      when:
+        - not emergency_stopped
+        - not (pre_check_overloaded is defined and pre_check_overloaded)
+
+    # ========== 조치 완료 후 시스템 상태 확인 ==========
+    - name: "[대상 서버] 조치 완료 후 시스템 상태 확인"
+      shell: |
+        #!/bin/bash
+        CPU=$(awk '{u=$2+$4; t=$2+$4+$5; if (NR==1){u1=u; t1=t;} else print ($2+$4-u1) * 100 / (t-t1) }' \
+              <(grep 'cpu ' /proc/stat) <(sleep 2;grep 'cpu ' /proc/stat) | awk '{printf "%.1f", $1}')
+        MEM=$(free | grep Mem | awk '{printf "%.1f", $3/$2 * 100.0}')
+        LOAD=$(cat /proc/loadavg | awk '{print $1}')
+        echo "CPU:$CPU"
+        echo "MEM:$MEM"
+        echo "LOAD:$LOAD"
+      register: final_system
+      changed_when: false
+      failed_when: false
+      become: yes
+      when: not (pre_check_overloaded is defined and pre_check_overloaded)
+
+    - name: "[대상 서버] 최종 시스템 상태 파싱 및 타입 변환"
+      set_fact:
+        final_cpu: "{{ (final_system.stdout_lines | select('match', '^CPU:') | list | first | default('CPU:0.0') | regex_replace('^CPU:', '') | trim | float) }}"
+        final_mem: "{{ (final_system.stdout_lines | select('match', '^MEM:') | list | first | default('MEM:0.0') | regex_replace('^MEM:', '') | trim | float) }}"
+        final_load: "{{ (final_system.stdout_lines | select('match', '^LOAD:') | list | first | default('LOAD:0.0') | regex_replace('^LOAD:', '') | trim | float) }}"
+      when: not (pre_check_overloaded is defined and pre_check_overloaded)
+
+    - name: "[대상 서버] 조치 영향도 계산"
+      set_fact:
+        cpu_impact: "{{ ((final_cpu | float - baseline_cpu | float) | round(2)) }}"
+        mem_impact: "{{ ((final_mem | float - baseline_mem | float) | round(2)) }}"
+        load_impact: "{{ ((final_load | float - baseline_load | float) | round(2)) }}"
+      when: not (pre_check_overloaded is defined and pre_check_overloaded)
+
+    - name: "[대상 서버] 영향 수준 판단"
+      set_fact:
+        impact_level: "{{ 'CRITICAL' if (cpu_impact | float > 10 or mem_impact | float > 10 or load_impact | float > 0.5) else 'MODERATE' if (cpu_impact | float > 5 or mem_impact | float > 5 or load_impact | float > 0.2) else 'MINIMAL' }}"
+      when: not (pre_check_overloaded is defined and pre_check_overloaded)
+
+    # ========== 결과 저장 ==========
+    - name: 조치 결과 JSON 저장
+      copy:
+        dest: "{{ lookup('env', 'RESULT_PATH') }}/{{ inventory_hostname }}_{{ ansible_date_time.date }}_action.json"
+        content: "{{ {
+          'TIMESTAMP': ansible_date_time.iso8601,
+          'HOSTNAME': inventory_hostname,
+          'OS_TYPE': os_type,
+          'OS_VERSION': os_version,
+          'ACTION_MODE': action_mode,
+          'BACKUP_DIR': backup_dir,
+          'ACTION_COUNT': action_results | length,
+          'RESULTS': action_results
+        } | to_nice_json(ensure_ascii=False) }}"
+        mode: '0644'
+      delegate_to: localhost
+      become: no
+
+    # ========== 최종 보고서 출력 ==========
+    - name: "[대상 서버] 조치 통계 계산"
+      set_fact:
+        completed_actions: "{{ action_results | selectattr('ACTION_STATUS', 'equalto', '조치완료') | list | length }}"
+        unnecessary_actions: "{{ action_results | selectattr('ACTION_STATUS', 'equalto', '조치불필요') | list | length }}"
+        failed_actions: "{{ action_results | selectattr('ACTION_STATUS', 'equalto', '조치실패') | list | length }}"
+        rollback_actions: "{{ action_results | selectattr('ACTION_STATUS', 'equalto', '롤백완료') | list | length }}"
+        skipped_actions: "{{ action_results | selectattr('ACTION_STATUS', 'equalto', 'SKIPPED') | list | length }}"
+        dryrun_actions: "{{ action_results | selectattr('ACTION_STATUS', 'equalto', 'DRY-RUN') | list | length }}"
+      when: not (pre_check_overloaded is defined and pre_check_overloaded)
+
+    - name: "[대상 서버] 조치 완료 보고서 (정상 완료)"
+      debug:
+        msg:
+          - "╔═══════════════════════════════════════════════════════════════╗"
+          - "║        OT 보안 자동조치 완료 (대상 서버 가용성 최우선 모드)     ║"
+          - "╠═══════════════════════════════════════════════════════════════╣"
+          - "║ 대상 서버: {{ inventory_hostname }}"
+          - "║ 조치 모드: {{ action_mode | upper }}"
+          - "║ 환경: OT (Operational Technology)"
+          - "║ 긴급 중단 발생: {{ '예' if emergency_stopped else '아니오' }}"
+          - "╠═══════════════════════════════════════════════════════════════╣"
+          - "║ 시스템 영향도 분석:"
+          - "║   조치 전 -> 조치 후"
+          - "║   CPU: {{ baseline_cpu }}% -> {{ final_cpu }}% ({{ '+' if cpu_impact | float > 0 else '' }}{{ cpu_impact }}%)"
+          - "║   MEM: {{ baseline_mem }}% -> {{ final_mem }}% ({{ '+' if mem_impact | float > 0 else '' }}{{ mem_impact }}%)"
+          - "║   LOAD: {{ baseline_load }} -> {{ final_load }} ({{ '+' if load_impact | float > 0 else '' }}{{ load_impact }})"
+          - "╠═══════════════════════════════════════════════════════════════╣"
+          - "║ 영향 수준: {{ impact_level }}"
+          - "║ 총 조치 항목: {{ action_results | length }}개"
+          - "║   - 조치완료: {{ completed_actions }}개"
+          - "║   - 조치불필요: {{ unnecessary_actions }}개"
+          - "║   - 조치실패: {{ failed_actions }}개"
+          - "║   - 롤백완료: {{ rollback_actions }}개"
+          - "║   - DRY-RUN: {{ dryrun_actions }}개"
+          - "║   - 스킵: {{ skipped_actions }}개"
+          - "║ 대상 서버 가용성: {{ '일부 손상됨 (긴급 중단)' if emergency_stopped else '100% 유지' }}"
+          - "╠═══════════════════════════════════════════════════════════════╣"
+          - "║ 결과 파일: {{ lookup('env', 'RESULT_PATH') }}/{{ inventory_hostname }}_{{ ansible_date_time.date }}_action.json"
+          - "╚═══════════════════════════════════════════════════════════════╝"
+      when: not (pre_check_overloaded is defined and pre_check_overloaded)
+
+    - name: "[대상 서버] 조치 완료 보고서 (사전 체크 실패)"
+      debug:
+        msg:
+          - "╔═══════════════════════════════════════════════════════════════╗"
+          - "║        OT 보안 자동조치 완료 (대상 서버 가용성 최우선 모드)     ║"
+          - "╠═══════════════════════════════════════════════════════════════╣"
+          - "║ 대상 서버: {{ inventory_hostname }}"
+          - "║ 조치 모드: {{ action_mode | upper }}"
+          - "║ 긴급 중단 발생: 예"
+          - "║ 사전 부하 체크: 실패 (고부하)"
+          - "╠═══════════════════════════════════════════════════════════════╣"
+          - "║ 초기 상태:"
+          - "║   CPU: {{ baseline_cpu }}% (임계치: {{ max_cpu_threshold }}%)"
+          - "║   MEM: {{ baseline_mem }}% (임계치: {{ max_memory_threshold }}%)"
+          - "║   LOAD: {{ baseline_load }} (임계치: {{ max_load_average }})"
+          - "╠═══════════════════════════════════════════════════════════════╣"
+          - "║ 총 조치 항목: 0개 (조치 미실행)"
+          - "║ 대상 서버 가용성: 보호됨 (조치 중단)"
+          - "╚═══════════════════════════════════════════════════════════════╝"
+      when: pre_check_overloaded is defined and pre_check_overloaded
+
+    # ========== Slack 알림 (선택사항) ==========
+    - name: "[알림] Slack으로 사전 부하 체크 실패 알림 전송"
+      uri:
+        url: "{{ slack_webhook_url }}"
+        method: POST
+        body_format: json
+        body:
+          text: |
+            *OT 보안 자동조치 사전 체크 실패!*
+
+            *대상 서버:* {{ inventory_hostname }}
+            *조치 모드:* {{ action_mode | upper }}
+            *원인:* 조치 시작 전 시스템 부하 임계치 초과
+
+            *현재 상태:*
+            - CPU: {{ baseline_cpu }}% (임계치: {{ max_cpu_threshold }}%)
+            - 메모리: {{ baseline_mem }}% (임계치: {{ max_memory_threshold }}%)
+            - Load: {{ baseline_load }} (임계치: {{ max_load_average }})
+
+            *조치:* 자동조치 실행 안 함 - 대상 서버 보호 완료
+        status_code: 200
+      delegate_to: localhost
+      when:
+        - pre_check_overloaded is defined and pre_check_overloaded
+        - enable_slack_notification
+      become: no
+      ignore_errors: yes
+
+    - name: "[알림] Slack으로 자동조치 완료 알림 전송"
+      uri:
+        url: "{{ slack_webhook_url }}"
+        method: POST
+        body_format: json
+        body:
+          text: |
+            *OT 보안 자동조치 완료*
+
+            *대상 서버:* {{ inventory_hostname }}
+            *조치 모드:* {{ action_mode | upper }}
+            *조치 항목:* {{ action_results | length }}개
+            *영향 수준:* {{ impact_level }}
+
+            *조치 결과:*
+            - 조치완료: {{ completed_actions }}개
+            - 조치불필요: {{ unnecessary_actions }}개
+            - 조치실패: {{ failed_actions }}개
+            - 롤백완료: {{ rollback_actions }}개
+
+            *가용성:* {{ '100% 유지' if not emergency_stopped else '손상됨' }}
+        status_code: 200
+      delegate_to: localhost
+      when:
+        - not (pre_check_overloaded is defined and pre_check_overloaded)
+        - enable_slack_notification
+      become: no
+      ignore_errors: yes
