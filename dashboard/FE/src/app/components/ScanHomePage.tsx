@@ -193,45 +193,6 @@ export function ScanHomePage(props: ScanHomePageProps) {
             onToggleDarkMode={() => setIsDarkMode(!isDarkMode)}
           />
 
-
-
-
-          {/* Quick actions */}
-          <div className={`flex items-center gap-2 pt-2 border-t ${borderColor}`}>
-            <Terminal className="size-3 text-gray-500" />
-            <span className="text-[10px] text-gray-500">빠른 실행:</span>
-
-            <button
-              onClick={handleScanAll}
-              disabled={busyAll}
-              className={`px-3 py-1 rounded border ${
-                busyAll ? "opacity-60 cursor-not-allowed" : ""
-              } border-orange-900/50 bg-orange-500/10 text-orange-500 hover:bg-orange-500/20 transition-colors flex items-center gap-1 text-xs`}
-            >
-              {busyAll ? <RefreshCcw className="size-3 animate-spin" /> : <Play className="size-3" />}
-              모두 진단하기
-            </button>
-
-            <span className={`ml-2 ${isDarkMode ? "text-gray-700" : "text-gray-400"}`}>·</span>
-
-
-            {latestOverall && (
-              <div className={`ml-2 text-[10px] ${textSecondary} flex items-center gap-2`}>
-                <span>최근 전체 진단:</span>
-                <span className="text-orange-500">{latestOverall.serverName}</span>
-                <span className={isDarkMode ? "text-gray-700" : "text-gray-400"}>|</span>
-                <span>{formatKoreanDate(latestOverall.startedAt)}</span>
-                <span>{formatTime(latestOverall.startedAt)}</span>
-                <button
-                  onClick={() => handleOpenHistory(latestOverall.historyId)}
-                  className={`ml-2 px-2 py-1 rounded border ${borderColor} ${hoverBg} transition-colors flex items-center gap-1`}
-                >
-                  <ArrowRight className="size-3" />
-                  상세
-                </button>
-              </div>
-            )}
-          </div>
         </div>
 
         {/* Main layout */}
@@ -240,30 +201,56 @@ export function ScanHomePage(props: ScanHomePageProps) {
           <div className="col-span-4 flex flex-col gap-3 min-h-0">
             {/* Stats */}
             <div className="grid grid-cols-2 gap-2 shrink-0">
+              {/* 이력 */}
               <div className={`border ${borderColor} ${cardBg} p-3`}>
                 <div className={`text-xs ${textSecondary} mb-1`}>// 이력</div>
                 <div className={`text-2xl ${textPrimary}`}>{stats.total}</div>
                 <div className={`text-xs ${textSecondary}`}>전체 진단 기록</div>
               </div>
 
+              {/* 완료 */}
               <div className={`border ${borderColor} ${cardBg} p-3`}>
                 <div className="text-xs text-green-500 mb-1">// 완료</div>
                 <div className="text-2xl text-green-500">{stats.done}</div>
                 <div className={`text-xs ${textSecondary}`}>정상 종료</div>
               </div>
 
-              <div className={`border ${borderColor} ${cardBg} p-3`}>
-                <div className="text-xs text-yellow-500 mb-1">// 진행중</div>
-                <div className="text-2xl text-yellow-500">{stats.running}</div>
-                <div className={`text-xs ${textSecondary}`}>스캔 실행</div>
-              </div>
-
+              {/* 실패 (원래 진행중 자리 대체) */}
               <div className={`border ${borderColor} ${cardBg} p-3`}>
                 <div className="text-xs text-red-500 mb-1">// 실패</div>
                 <div className="text-2xl text-red-500">{stats.failed}</div>
                 <div className={`text-xs ${textSecondary}`}>오류/중단</div>
               </div>
+
+              {/* 모두 진단하기 (원래 실패 자리 대체) */}
+              {/* 모두 진단하기 */}
+              <div className={`border ${borderColor} ${cardBg} p-3 flex flex-col justify-between`}>
+                <div className={`text-xs ${textSecondary} mb-2`}>// 전체 실행</div>
+
+                <button
+                  onClick={handleScanAll}
+                  disabled={busyAll}
+                  className={`w-full px-3 py-2 rounded border ${
+                    busyAll ? "opacity-60 cursor-not-allowed" : ""
+                  } border-orange-900/50 bg-orange-500/10 text-orange-500 
+                    hover:bg-orange-500/20 transition-colors 
+                    flex items-center justify-center gap-2 text-xs`}
+                >
+                  {busyAll ? (
+                    <RefreshCcw className="size-4 animate-spin" />
+                  ) : (
+                    <Play className="size-4" />
+                  )}
+                  모두 진단하기
+                </button>
+
+                <div className={`text-[10px] ${textSecondary} mt-2`}>
+                  전체 서버 대상 점검
+                </div>
+              </div>
+
             </div>
+
 
             {/* Recent scan per server */}
             <div className={`border ${borderColor} ${cardBg} p-3 flex flex-col flex-1 min-h-0`}>
