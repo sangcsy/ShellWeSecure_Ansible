@@ -7,3 +7,8 @@ docs/results/*.json
 # Dashboard
 ## FE 
 dashboard/FE/node_modules/*
+
+## BE
+__pycache__/
+*.py[cod]
+*$py.class
