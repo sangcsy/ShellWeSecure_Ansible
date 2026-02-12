@@ -1,22 +1,53 @@
 ---
-- name: OT 보안 자동조치 (테스트 환경 - 속도 최적화)
+- name: 보안 자동조치 (간소화 버전)
   hosts: all
+  gather_facts: no
   vars:
     action_list: "{{ target_codes.split(',') if target_codes is defined else all_action_checks }}"
     local_script_dir: "{{ playbook_dir }}/../../scripts/{{ os_type }}{{ os_version }}"
     local_action_dir: "{{ local_script_dir }}/actions"
+    run_timestamp: "{{ lookup('pipe', 'date +%Y-%m-%d-%H-%M-%S') }}"
 
     # ========== 조치 모드 설정 ==========
     action_mode: "{{ mode | default('dry-run') }}"           # dry-run (기본) / apply
     action_approval_mode: "{{ approval | default(false) }}"  # true 시 항목별 승인
-
-    # ========== 테스트 환경 설정 (가용성 체크 비활성화) ==========
-    test_mode: true
-    skip_availability_check: true
     script_timeout: 60
-    # ======================================
 
   tasks:
+    # ========== 연결 테스트 ==========
+    - name: 대상 서버 연결 테스트
+      wait_for_connection:
+        timeout: 10
+      register: connection_test
+      ignore_errors: yes
+
+    - name: 연결 실패 시 결과 파일 생성
+      block:
+        - name: 연결 실패 결과 JSON 저장
+          copy:
+            dest: "{{ lookup('env', 'RESULT_PATH') }}/{{ inventory_hostname }}_{{ run_timestamp }}_action.json"
+            content: "{{ {
+              'TIMESTAMP': run_timestamp,
+              'HOSTNAME': inventory_hostname,
+              'CONNECTION_STATUS': 'UNREACHABLE',
+              'ERROR': 'Failed to connect to target server',
+              'ACTION_MODE': action_mode,
+              'ACTION_COUNT': 0,
+              'RESULTS': []
+            } | to_nice_json(ensure_ascii=False) }}"
+            mode: '0644'
+          delegate_to: localhost
+          become: no
+
+        - name: 플레이북 종료
+          meta: end_host
+      when: connection_test is failed
+
+    # ========== Facts 수집 ==========
+    - name: Facts 수집
+      setup:
+      when: connection_test is succeeded
+
     - name: 필수 변수 검증
       assert:
         that:
@@ -52,27 +83,14 @@
         backup_dir: "{{ action_backup_base_dir }}/{{ backup_timestamp }}"
       become: no
 
-    # ========== 조치 모드 안내 ==========
-    - name: "[조치 모드] 현재 설정 안내"
-      debug:
-        msg:
-          - "╔════════════════════════════════════════════════════════╗"
-          - "║   자동조치 모드: {{ action_mode | upper }} (TEST MODE)"
-          - "║   승인 모드: {{ '활성' if action_approval_mode | bool else '비활성' }}"
-          - "║   대상 항목: {{ action_list | length }}개"
-          - "║   백업 경로: {{ backup_dir }}"
-          - "║   가용성 체크: DISABLED (속도 최적화)"
-          - "╚════════════════════════════════════════════════════════╝"
-
     # ========== APPLY 모드 최종 확인 ==========
     - name: "[APPLY 모드] 실제 시스템 변경 전 최종 확인"
       pause:
         prompt: |
-          ⚠️  APPLY 모드로 실행합니다. 실제 시스템이 변경됩니다.
+          APPLY 모드로 실행합니다. 실제 시스템이 변경됩니다.
           대상 서버: {{ inventory_hostname }}
           조치 항목: {{ action_list | join(', ') }}
           백업 경로: {{ backup_dir }}
-          환경: 테스트 (가용성 체크 비활성화)
           계속하려면 Enter, 중단하려면 Ctrl+C를 누르세요.
       when: action_mode == 'apply'
 
@@ -87,7 +105,7 @@
       when: action_mode == 'apply'
 
     # ========== 보안 자동조치 실행 ==========
-    - name: "[대상 서버] 보안 자동조치 실행 (가용성 체크 없음)"
+    - name: "[대상 서버] 보안 자동조치 실행"
       include_tasks: simple_action_task.yml
       loop: "{{ action_list }}"
       loop_control:
@@ -97,14 +115,13 @@
     # ========== 결과 저장 ==========
     - name: 조치 결과 JSON 저장
       copy:
-        dest: "{{ lookup('env', 'RESULT_PATH') }}/{{ inventory_hostname }}_{{ ansible_date_time.date }}_action.json"
+        dest: "{{ lookup('env', 'RESULT_PATH') }}/{{ inventory_hostname }}_{{ run_timestamp }}_action.json"
         content: "{{ {
-          'TIMESTAMP': ansible_date_time.iso8601,
+          'TIMESTAMP': run_timestamp,
           'HOSTNAME': inventory_hostname,
           'OS_TYPE': os_type,
           'OS_VERSION': os_version,
           'ACTION_MODE': action_mode,
-          'TEST_MODE': test_mode,
           'BACKUP_DIR': backup_dir,
           'ACTION_COUNT': action_results | length,
           'RESULTS': action_results
@@ -112,34 +129,3 @@
         mode: '0644'
       delegate_to: localhost
       become: no
-
-    # ========== 최종 보고서 출력 ==========
-    - name: "[대상 서버] 조치 통계 계산"
-      set_fact:
-        completed_actions: "{{ action_results | selectattr('ACTION_STATUS', 'equalto', '조치완료') | list | length }}"
-        unnecessary_actions: "{{ action_results | selectattr('ACTION_STATUS', 'equalto', '조치불필요') | list | length }}"
-        failed_actions: "{{ action_results | selectattr('ACTION_STATUS', 'equalto', '조치실패') | list | length }}"
-        rollback_actions: "{{ action_results | selectattr('ACTION_STATUS', 'equalto', '롤백완료') | list | length }}"
-        skipped_actions: "{{ action_results | selectattr('ACTION_STATUS', 'equalto', 'SKIPPED') | list | length }}"
-        dryrun_actions: "{{ action_results | selectattr('ACTION_STATUS', 'equalto', 'DRY-RUN') | list | length }}"
-
-    - name: "[대상 서버] 조치 완료 보고서"
-      debug:
-        msg:
-          - "╔═══════════════════════════════════════════════════════════════╗"
-          - "║        OT 보안 자동조치 완료 (테스트 환경 - 속도 최적화)       ║"
-          - "╠═══════════════════════════════════════════════════════════════╣"
-          - "║ 대상 서버: {{ inventory_hostname }}"
-          - "║ 조치 모드: {{ action_mode | upper }}"
-          - "║ 환경: TEST (가용성 체크 비활성화)"
-          - "╠═══════════════════════════════════════════════════════════════╣"
-          - "║ 총 조치 항목: {{ action_results | length }}개"
-          - "║   - 조치완료: {{ completed_actions }}개"
-          - "║   - 조치불필요: {{ unnecessary_actions }}개"
-          - "║   - 조치실패: {{ failed_actions }}개"
-          - "║   - 롤백완료: {{ rollback_actions }}개"
-          - "║   - DRY-RUN: {{ dryrun_actions }}개"
-          - "║   - 스킩: {{ skipped_actions }}개"
-          - "╠═══════════════════════════════════════════════════════════════╣"
-          - "║ 결과 파일: {{ lookup('env', 'RESULT_PATH') }}/{{ inventory_hostname }}_{{ ansible_date_time.date }}_action.json"
-          - "╚═══════════════════════════════════════════════════════════════╝"

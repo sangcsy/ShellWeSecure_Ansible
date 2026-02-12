@@ -65,16 +65,21 @@
           'EXECUTION_TIME': (action_output.delta | default('N/A')) if action_script_stat.stat.exists else 'N/A'
         } ] }}"
 
-    # 진행 상황 표시
-    - name: "[진행 상황] {{ code }} 조치 완료 ({{ action_index + 1 }}/{{ action_list | length }})"
+    # 조치 결과 출력
+    - name: "{{ code }} 조치 결과"
       debug:
-        msg:
-          - "항목: {{ code }}"
-          - "상태: {{ action_output_lines[0] | default('조치실패') if (action_script_stat.stat.exists and action_output_lines is defined) else 'SCRIPT_NOT_FOUND' }}"
-          - "상세: {{ action_output_lines[1] | default('N/A') if (action_script_stat.stat.exists and action_output_lines is defined and action_output_lines | length > 1) else ('N/A' if action_script_stat.stat.exists else 'Action script file does not exist') }}"
-          - "실행시간: {{ action_output.delta | default('N/A') if action_script_stat.stat.exists else 'N/A' }}"
+        msg: "{{ code }}: {{ 'true' if (action_output_lines[0] | default('조치실패')) in ['조치완료', '조치불필요', '조치실패', '롤백완료', 'DRY-RUN'] else 'false' }}"
 
   when: >
     not (action_approval_mode | bool and action_mode == 'apply' and 
     approval_input is defined and approval_input.user_input is defined and 
     approval_input.user_input | lower == 's')
+
+# ========== 승인 스킵된 항목 결과 출력 ==========
+- name: "{{ code }} 조치 스킵됨"
+  debug:
+    msg: "{{ code }}: false"
+  when: >
+    action_approval_mode | bool and action_mode == 'apply' and 
+    approval_input is defined and approval_input.user_input is defined and 
+    approval_input.user_input | lower == 's'
