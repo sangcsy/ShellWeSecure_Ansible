@@ -74,12 +74,25 @@ class HistoryRepository:
         elif s in ['FAIL', 'FAILED', 'ERROR', '실패']:
             return HomeStatus.FAILED
         
-        # 매칭되는 게 없으면 기본적으로 '실패' (또는 '진행중') 처리
-        return "매칭 안됨"
+        # 매칭되지 않는 상태값은 FE 스키마 호환을 위해 '실패'로 처리
+        return HomeStatus.FAILED
+
+    def _normalize_summary(self, summary_data: Dict, job_type: JobType) -> Dict:
+        """
+        저장 포맷 차이(legacy/new)와 job_type 차이를 흡수해
+        HistorySummary 스키마(total, vulnerable, critical)로 정규화한다.
+        """
+        total = int(summary_data.get("total", 0) or 0)
+        if job_type == JobType.SCAN:
+            vulnerable = int(summary_data.get("vulnerable", summary_data.get("failed", 0)) or 0)
+            critical = int(summary_data.get("critical", 0) or 0)
+            return {"total": total, "vulnerable": vulnerable, "critical": critical}
+        return {"total": total, "vulnerable": 0, "critical": 0}
     
     def _record_to_schema(self, record: Dict) -> HistoryItem:
         summary_data = record.get("summary", {})
         j_type = JobType(record.get("job_type", "SCAN"))
+        normalized_summary = self._normalize_summary(summary_data, j_type)
         
         return HistoryItem(
             historyId=record["id"],
@@ -89,9 +102,9 @@ class HistoryRepository:
             durationSec=record.get("duration", 0),
             status= self._map_status(record["status"]),
             summary=HistorySummary(
-                total=summary_data.get("total", 0),
-                vulnerable=summary_data.get("vulnerable", 0),
-                critical=summary_data.get("critical", 0)
+                total=normalized_summary["total"],
+                vulnerable=normalized_summary["vulnerable"],
+                critical=normalized_summary["critical"]
             )
         )
 
@@ -127,6 +140,11 @@ class HistoryRepository:
         index_file, result_dir = self._get_paths(job_type)
         
         # 2. 메인 인덱스(목록)에 추가할 레코드 생성
+        if job_type == JobType.SCAN:
+            summary = {"total": 0, "vulnerable": 0, "critical": 0}
+        else:
+            summary = {"total": len(target_codes) if target_codes else 0, "success": 0, "failed": 0}
+
         new_record = {
             "id": history_id,
             "server_name": server_name,
@@ -134,7 +152,7 @@ class HistoryRepository:
             "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "duration": 0,
             "status": "RUNNING",
-            "summary": {"total": len(target_codes) if target_codes else 0, "success": 0, "failed": 0}
+            "summary": summary
         }
         
         # 3. 메인 인덱스 파일 업데이트
@@ -210,12 +228,6 @@ class HistoryRepository:
         # Summary 계산
         if result_data and "RESULTS" in result_data:
             results = result_data["RESULTS"]
-
-            HIGH_RISK_CODES = {
-                "U-01", "U-02", "U-03", "U-04", "U-05", "U-06", "U-14",
-                "U-15", "U-16", "U-17", "U-18", "U-19", "U-20", "U-21", "U-22", "U-23", "U-24", "U-25", "U-26", "U-27", "U-28", "U-34",
-                "U-35", "U-36", "U-37", "U-38", "U-39", "U-40", "U-41", "U-42", "U-43", "U-44", "U-45", "U-46", "U-47", "U-49", "U-50", "U-59", "U-61", "U-64",
-            }
 
             vulnerable = sum(1 for r in results if r.get("STATUS") == "취약")
             critical = sum(1 for r in results if r.get("STATUS") == "취약" and r.get("CHECK_CODE") in HIGH_RISK_CODES)
@@ -376,7 +388,6 @@ class HistoryRepository:
         fail = 0
 
         for record in history_list:
-            print(record)
             status = self._map_status(record.get("status", ""))
 
             if status == "완료":
@@ -451,8 +462,7 @@ class HistoryRepository:
                     
                     # ✅ 변환된 한글 상태값 주입
                     status=korean_status, 
-                    
-                    summary=HistorySummary(**row.get("summary", {"total": 0, "vulnerable": 0, "critical": 0}))
+                    summary=HistorySummary(**self._normalize_summary(row.get("summary", {}), job_type))
                 )
                 result_list.append(item)
             except Exception as e:
