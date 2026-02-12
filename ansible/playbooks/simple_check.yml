@@ -71,7 +71,7 @@
       become: no
 
     - name: 보안 점검 실행 (반복)
-      include_tasks: simple-check-task.yml
+      include_tasks: simple_check_task.yml
       loop: "{{ check_list }}"
       loop_control:
         loop_var: code
@@ -92,3 +92,4 @@
         mode: '0644'
       delegate_to: localhost
       become: no
+      
