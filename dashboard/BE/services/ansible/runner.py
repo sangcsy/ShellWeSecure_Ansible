@@ -18,6 +18,20 @@ from models.schemas import JobType
 load_dotenv(dotenv_path=settings.DOTENV_PATH)
 history_repo = HistoryRepository()
 
+def _resolve_vault_password_file() -> str:
+    """
+    Vault 비밀번호 파일 경로를 우선순위대로 찾는다.
+    1) ANSIBLE_VAULT_PASSWORD_FILE
+    2) ~/.ansible/vault_pass.txt
+    """
+    env_path = os.getenv("ANSIBLE_VAULT_PASSWORD_FILE", "").strip()
+    candidates = [env_path, str(Path.home() / ".ansible" / "vault_pass.txt")]
+
+    for candidate in candidates:
+        if candidate and Path(candidate).expanduser().exists():
+            return str(Path(candidate).expanduser())
+    return ""
+
 
 def __run_cmd(command: List[str], history_id: str, job_type: JobType, result_path: str = None) -> bool:
     """Ansible 명령어 실행 공통 함수"""
@@ -79,6 +93,12 @@ def run_action(server_name: str, action_codes: List[str]) -> str:
         "-l", server_name,
         "-e", extra_vars
     ]
+
+    vault_password_file = _resolve_vault_password_file()
+    if vault_password_file:
+        command.extend(["--vault-password-file", vault_password_file])
+    else:
+        print("⚠️ [Runner] Vault 비밀번호 파일을 찾지 못했습니다. (ANSIBLE_VAULT_PASSWORD_FILE 또는 ~/.ansible/vault_pass.txt)")
 
     __run_cmd(command, history_id, JobType.ACTION, result_path=str(settings.ACTION_RESULTS_PATH))
 
