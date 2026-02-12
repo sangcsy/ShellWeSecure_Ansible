@@ -14,6 +14,7 @@ import {
   Filter,
   Eye,
   Download,
+  Play,  
   WifiOff,
   Send,
   Bot,
@@ -26,6 +27,7 @@ import { Input } from "./ui/input";
 import { SecurityChatbot } from "./SecurityChatbot";
 import { AppHeader } from "./Header";
 import ExcelJS from "exceljs";
+import { RemediationModal } from "./RemediationModal";
 
 
 
@@ -106,6 +108,15 @@ export function SecurityDashboard() {
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [scanStatus, setScanStatus] = useState<"완료" | "진행중" | "대기중">("완료");
   const [selectedServer, setSelectedServer] = useState<string>("server-01");
+  const [isRemediationOpen, setIsRemediationOpen] = useState(false);
+
+
+
+  const [remStateByCode, setRemStateByCode] = useState<Record<string, RemediationState>>({});
+  const [remErrorByCode, setRemErrorByCode] = useState<Record<string, string | undefined>>({});
+  const [bulkRunning, setBulkRunning] = useState(false);
+
+
 
 
   const [detailLoading, setDetailLoading] = useState(false);
@@ -255,6 +266,43 @@ export function SecurityDashboard() {
     fetchCategory();
   }, [historyId]);
 
+  // ✅ 조치 대상: 취약만 (컴포넌트 스코프)
+  const remediationItems = vulnerabilities.filter(v => v.status === "취약");
+
+  const handleRemediateAll = async () => {
+    setBulkRunning(true);
+    setRemErrorByCode({}); // 에러 초기화
+
+    setRemStateByCode(prev => {
+      const next = { ...prev };
+      remediationItems.forEach(v => (next[v.code] = "running"));
+      return next;
+    });
+
+    await new Promise(r => setTimeout(r, 800));
+
+    setRemStateByCode(prev => {
+      const next = { ...prev };
+      remediationItems.forEach(v => (next[v.code] = "success"));
+      return next;
+    });
+
+    setBulkRunning(false);
+  };
+
+  const handleRemediateOne = async (code: string) => {
+    setRemStateByCode(prev => ({ ...prev, [code]: "running" }));
+    setRemErrorByCode(prev => ({ ...prev, [code]: undefined }));
+
+    await new Promise(r => setTimeout(r, 600));
+
+    setRemStateByCode(prev => ({ ...prev, [code]: "success" }));
+  };
+
+  const handleOpenDetailFromRemediation = async (code: string) => {
+    const found = vulnerabilities.find(v => normalizeUCode(v.code) === normalizeUCode(code));
+    if (found) setSelectedVuln(found);
+  };
 
 
 
@@ -330,6 +378,11 @@ headerRow.eachCell((cell) => {
       agreement: "",                      // 협의결과는 비워둠
     });
   });
+
+
+ 
+
+
 
   //  자동 필터 (헤더 행 기준)
   worksheet.autoFilter = {
@@ -651,11 +704,29 @@ const getBaseline = (code: unknown) =>
             <div className={`border ${borderColor} ${cardBg} flex flex-col h-[60%]`}>
               <div className={`p-3 border-b ${borderColor} shrink-0`}>
                 <div className="flex items-center justify-between mb-3">
-                  <div className={`text-xs ${textSecondary} flex items-center gap-2`}>
-                    <Shield className="size-3" />
-                    <span>상세 검사 결과</span>
-                    <span className={isDarkMode ? "text-gray-600" : "text-gray-400"}>({filteredVulnerabilities.length}개 항목)</span>
-                  </div>
+                <div className={`text-xs ${textSecondary} flex items-center gap-2`}>
+                  <Shield className="size-3" />
+                  <span>상세 검사 결과</span>
+                  <span className={isDarkMode ? "text-gray-600" : "text-gray-400"}>
+                    ({filteredVulnerabilities.length}개 항목)
+                  </span>
+                </div>
+
+                {/* ✅ 오른쪽 버튼들 */}
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => setIsRemediationOpen(true)}
+                    disabled={false}
+                    className={`px-3 py-2 rounded border 
+                      border-orange-900/50 bg-orange-500/10 text-orange-500
+                      hover:bg-orange-500/20 transition-colors
+                      flex items-center justify-center gap-2 text-xs`}
+                  >
+                    <Play className="size-4" />
+                    조치하기
+                  </button>
+
+
                   <button
                     onClick={downloadXLSX}
                     className={`px-3 py-1 rounded border ${borderColor} ${hoverBg} flex items-center gap-1 text-xs transition-colors`}
@@ -664,6 +735,8 @@ const getBaseline = (code: unknown) =>
                     XLSX 다운로드
                   </button>
                 </div>
+              </div>
+
 
 
                   {vulnLoading && (
@@ -919,6 +992,22 @@ const getBaseline = (code: unknown) =>
           )}
         </DialogContent>
       </Dialog>
+
+      <RemediationModal
+        open={isRemediationOpen}
+        onOpenChange={setIsRemediationOpen}
+        isDarkMode={isDarkMode}
+        items={remediationItems}
+        stateByCode={remStateByCode}
+        errorByCode={remErrorByCode}
+        bulkRunning={bulkRunning}
+        onRemediateAll={handleRemediateAll}
+        onRemediateOne={handleRemediateOne}
+        onOpenDetail={handleOpenDetailFromRemediation}
+      />
+
+
+
     </div>
   );
 }
