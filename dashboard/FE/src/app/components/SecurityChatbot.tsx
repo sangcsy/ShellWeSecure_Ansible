@@ -115,7 +115,7 @@ ${vulnerabilities.map(v => `
     }
   };
 
-  if (showApiKeyInput && !apiKey) {
+  if (showApiKeyInput) {
     return (
       <div className={`border ${borderColor} ${cardBg} p-4 flex flex-col h-full`}>
         <div className={`text-xs ${textSecondary} mb-4 flex items-center gap-2`}>

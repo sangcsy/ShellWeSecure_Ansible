@@ -108,6 +108,37 @@ export function SecurityDashboard() {
   const [selectedServer, setSelectedServer] = useState<string>("server-01");
 
 
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const toDetailHistoryId = (hid: string) => hid.startsWith("H-") ? hid.slice(2) : hid;
+
+
+
+
+  type DashboardStats = {
+    historyId: string;
+    total: number;
+    critical: number;
+    vulnerable: number;
+    good: number;
+  };
+
+  const [stats, setStats] = useState<DashboardStats | null>(null);
+  const [statsLoading, setStatsLoading] = useState(false);
+  const [statsError, setStatsError] = useState<string | null>(null);
+
+  type CategoryDist = {
+    category: string;
+    total: number;
+    vulnerable: number;
+    good: number;
+  };
+
+  const [categoryDist, setCategoryDist] = useState<CategoryDist[]>([]);
+  const [catLoading, setCatLoading] = useState(false);
+  const [catError, setCatError] = useState<string | null>(null);
+
+
 
   const [vulnerabilities, setVulnerabilities] = useState<Vulnerability[]>([]);
   const [vulnLoading, setVulnLoading] = useState(false);
@@ -172,6 +203,56 @@ export function SecurityDashboard() {
     };
 
     fetchAll();
+  }, [historyId]);
+
+
+
+  useEffect(() => {
+    if (!historyId) return;
+
+    const fetchStats = async () => {
+      setStatsLoading(true);
+      setStatsError(null);
+      try {
+        const res = await fetch(`/api/v1/dashboard/${historyId}/stats`, {
+          headers: { accept: "application/json" },
+        });
+        if (!res.ok) throw new Error(`API ${res.status}`);
+        const data: DashboardStats = await res.json();
+        setStats(data);
+      } catch (e: any) {
+        setStatsError(e?.message ?? "API error");
+        setStats(null);
+      } finally {
+        setStatsLoading(false);
+      }
+    };
+
+    fetchStats();
+  }, [historyId]);
+
+  useEffect(() => {
+    if (!historyId) return;
+
+    const fetchCategory = async () => {
+      setCatLoading(true);
+      setCatError(null);
+      try {
+        const res = await fetch(`/api/v1/stats/${historyId}/category`, {
+          headers: { accept: "application/json" },
+        });
+        if (!res.ok) throw new Error(`API ${res.status}`);
+        const data: CategoryDist[] = await res.json();
+        setCategoryDist(data);
+      } catch (e: any) {
+        setCatError(e?.message ?? "API error");
+        setCategoryDist([]);
+      } finally {
+        setCatLoading(false);
+      }
+    };
+
+    fetchCategory();
   }, [historyId]);
 
 
@@ -408,28 +489,35 @@ const getBaseline = (code: unknown) =>
 
 
   // 통계 계산 (전체 데이터 기준으로 고정)
-  const totalVulnerabilities = vulnerabilities.length;
-  const criticalCount = vulnerabilities.filter(v => v.severity === "critical").length;
-  const vulnerableCount = vulnerabilities.filter(v => v.status === "취약").length;
-  const goodCount = vulnerabilities.filter(v => v.status === "양호").length;
+  const totalVulnerabilities = stats?.total ?? 0;
+  const criticalCount = stats?.critical ?? 0;
+  const vulnerableCount = stats?.vulnerable ?? 0;
+  const goodCount = stats?.good ?? 0;
+
 
   // 카테고리 목록
   const categories = ["전체", ...Array.from(new Set(vulnerabilities.map(v => v.category)))];
   const statuses: (Status | "전체")[] = ["전체", "양호", "취약", "수동 확인 필요", "점검 불가"];
 
   // 상태별 데이터
-  const statusData = [
+  const statusDataRaw = [
     { name: "양호", value: vulnerabilities.filter(v => v.status === "양호").length, color: "#22c55e" },
     { name: "취약", value: vulnerabilities.filter(v => v.status === "취약").length, color: "#ef4444" },
     { name: "수동 확인", value: vulnerabilities.filter(v => v.status === "수동 확인 필요").length, color: "#eab308" },
-    { name: "점검 불가", value: vulnerabilities.filter(v => v.status === "점검 불가").length, color: "#6b7280" }
+    { name: "점검 불가", value: vulnerabilities.filter(v => v.status === "점검 불가").length, color: "#6b7280" },
   ];
 
+  const statusData = statusDataRaw.filter(d => d.value > 0);
+
+
   // 카테고리별 데이터
-  const categoryData = Array.from(new Set(vulnerabilities.map(v => v.category))).map(cat => ({
-    category: cat,
-    count: vulnerabilities.filter(v => v.category === cat).length
+  const categoryData = categoryDist.map((x) => ({
+    category: x.category,
+    count: x.total,        // 전체 항목 수 기준 막대
+    vulnerable: x.vulnerable,
+    good: x.good,
   }));
+
 
   const bgColor = isDarkMode ? "bg-black" : "bg-white";
   const cardBg = isDarkMode ? "bg-zinc-950" : "bg-gray-50";
@@ -503,6 +591,9 @@ const getBaseline = (code: unknown) =>
                       dataKey="value"
                       stroke={isDarkMode ? "#18181b" : "#ffffff"}
                       strokeWidth={2}
+                      isAnimationActive={true}
+                      animationDuration={700}
+                      animationBegin={0}
                     >
                       {statusData.map((entry, index) => (
                         <Cell key={`cell-${index}`} fill={entry.color} />
@@ -691,7 +782,31 @@ const getBaseline = (code: unknown) =>
                         <td className={`py-2 px-3 ${textSecondary}`}>{vuln.discoveredDate}</td>
                         <td className="py-2 px-3">
                           <button
-                            onClick={() => setSelectedVuln(vuln)}
+                            //onClick={() => setSelectedVuln(vuln)}
+                            onClick={async () => {
+                              if (!historyId) return;
+                              setDetailLoading(true);
+                              setDetailError(null);
+                              try {
+                                const hid = toDetailHistoryId(historyId);
+                                const code = normalizeUCode(vuln.code);
+
+                                const res = await fetch(`/api/v1/dashboard/${hid}/${code}`, {
+                                  headers: { accept: "application/json" },
+                                });
+                                if (!res.ok) throw new Error(`API ${res.status}`);
+
+                                const detail: Vulnerability = await res.json();
+                                setSelectedVuln(detail); // ✅ 모달에 “상세 데이터”로 세팅
+                              } catch (e: any) {
+                                setDetailError(e?.message ?? "API error");
+                                // 실패해도 일단 기존 데이터로 모달을 열고 싶으면 아래 주석 해제
+                                // setSelectedVuln(vuln);
+                              } finally {
+                                setDetailLoading(false);
+                              }
+                            }}
+
                             className={`px-2 py-1 rounded border ${borderColor} ${hoverBg} flex items-center gap-1 text-[10px]`}
                           >
                             <Eye className="size-3" />
