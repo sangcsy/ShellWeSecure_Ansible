@@ -56,7 +56,7 @@
             fail_msg: "필수 변수(history_id)가 없습니다."
 
         - name: 6. 보안 점검 루프 실행
-          include_tasks: simple-check-task.yml
+          include_tasks: simple_check_task.yml
           loop: "{{ check_list }}"
           loop_control:
             loop_var: code

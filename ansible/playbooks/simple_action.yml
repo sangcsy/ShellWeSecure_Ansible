@@ -1,131 +1,65 @@
 ---
-- name: 보안 자동조치 (간소화 버전)
+- name: OT 보안 자동조치 (Simple Mode - Orchestrator)
   hosts: all
   gather_facts: no
+  
   vars:
+    # API 서버 주소 (끝에 / 빼주세요)
+    api_host: "http://127.0.0.1:8000"
     action_list: "{{ target_codes.split(',') if target_codes is defined else all_action_checks }}"
-    local_script_dir: "{{ playbook_dir }}/../../scripts/{{ os_type }}{{ os_version }}"
+    local_script_dir: "{{ playbook_dir }}/../../scripts/{{ os_type | default('Unknown') }}{{ os_version | default('') }}"
     local_action_dir: "{{ local_script_dir }}/actions"
-    run_timestamp: "{{ lookup('pipe', 'date +%Y-%m-%d-%H-%M-%S') }}"
-
-    # ========== 조치 모드 설정 ==========
-    action_mode: "{{ mode | default('dry-run') }}"           # dry-run (기본) / apply
-    action_approval_mode: "{{ approval | default(false) }}"  # true 시 항목별 승인
-    script_timeout: 60
-
+    
+    # 상태 관리용
+    action_results: []
+    supported_codes:
+      - U-01
+      - U-03
+      - U-04
+      - U-12
+      - U-13
+      - U-16
+      - U-18
+      - U-19
+      - U-21
+      - U-22
+      - U-30
+      - U-34
+      - U-41
+      - U-43
+      - U-44
+      - U-52
+      - U-62
+      - U-63
   tasks:
-    # ========== 연결 테스트 ==========
-    - name: 대상 서버 연결 테스트
-      wait_for_connection:
-        timeout: 10
-      register: connection_test
-      ignore_errors: yes
-
-    - name: 연결 실패 시 결과 파일 생성
+    - name: 🛠️ 조치 프로세스 시작
       block:
-        - name: 연결 실패 결과 JSON 저장
-          copy:
-            dest: "{{ lookup('env', 'RESULT_PATH') }}/{{ inventory_hostname }}_{{ run_timestamp }}_action.json"
-            content: "{{ {
-              'TIMESTAMP': run_timestamp,
-              'HOSTNAME': inventory_hostname,
-              'CONNECTION_STATUS': 'UNREACHABLE',
-              'ERROR': 'Failed to connect to target server',
-              'ACTION_MODE': action_mode,
-              'ACTION_COUNT': 0,
-              'RESULTS': []
-            } | to_nice_json(ensure_ascii=False) }}"
-            mode: '0644'
-          delegate_to: localhost
-          become: no
+        - name: 1. SSH 연결 확인
+          wait_for_connection:
+            timeout: 3
+          register: conn_result
+          ignore_unreachable: yes
 
-        - name: 플레이북 종료
-          meta: end_host
-      when: connection_test is failed
+        - name: 2. 연결 실패 시 중단
+          fail:
+            msg: "SSH 접속 불가"
+          when: conn_result.unreachable is defined and conn_result.unreachable
 
-    # ========== Facts 수집 ==========
-    - name: Facts 수집
-      setup:
-      when: connection_test is succeeded
+        - name: 3. 시스템 정보 수집
+          setup:
 
-    - name: 필수 변수 검증
-      assert:
-        that:
-          - all_action_checks is defined
-          - os_type is defined
-          - os_version is defined
-        fail_msg: "필수 변수가 정의되지 않았습니다."
-      become: no
+        - name: 4. 보안 자동조치 실행 (항목별 실시간 보고)
+          include_tasks: simple_action_task.yml
+          loop: "{{ action_list }}"
+          loop_control:
+            loop_var: code
 
-    - name: 로컬 조치 스크립트 디렉토리 존재 확인
-      stat:
-        path: "{{ local_action_dir }}"
-      delegate_to: localhost
-      register: local_action_dir_stat
-      become: no
-      vars:
-        ansible_become: no
+      rescue:
+        - name: ⚠️ 치명적 에러 발생 시 로그 (보고는 Task에서 담당)
+          debug:
+            msg: "플레이북 실행 중 예외가 발생했습니다."
 
-    - name: 조치 스크립트 디렉토리 없을 시 중단
-      fail:
-        msg: "로컬 조치 스크립트 디렉토리가 없습니다: {{ local_action_dir }}"
-      when: not local_action_dir_stat.stat.exists
-      become: no
-
-    - name: 결과 변수 초기화
-      set_fact:
-        action_results: []
-        backup_timestamp: "{{ ansible_date_time.date | replace('-','') }}_{{ ansible_date_time.time | replace(':','') }}"
-      become: no
-
-    - name: 백업 디렉토리 경로 설정
-      set_fact:
-        backup_dir: "{{ action_backup_base_dir }}/{{ backup_timestamp }}"
-      become: no
-
-    # ========== APPLY 모드 최종 확인 ==========
-    - name: "[APPLY 모드] 실제 시스템 변경 전 최종 확인"
-      pause:
-        prompt: |
-          APPLY 모드로 실행합니다. 실제 시스템이 변경됩니다.
-          대상 서버: {{ inventory_hostname }}
-          조치 항목: {{ action_list | join(', ') }}
-          백업 경로: {{ backup_dir }}
-          계속하려면 Enter, 중단하려면 Ctrl+C를 누르세요.
-      when: action_mode == 'apply'
-
-    # ========== APPLY 모드: 백업 디렉토리 생성 ==========
-    - name: "[대상 서버] 백업 디렉토리 생성"
-      file:
-        path: "{{ backup_dir }}"
-        state: directory
-        mode: '0700'
-        owner: root
-      become: yes
-      when: action_mode == 'apply'
-
-    # ========== 보안 자동조치 실행 ==========
-    - name: "[대상 서버] 보안 자동조치 실행"
-      include_tasks: simple_action_task.yml
-      loop: "{{ action_list }}"
-      loop_control:
-        loop_var: code
-        index_var: action_index
-
-    # ========== 결과 저장 ==========
-    - name: 조치 결과 JSON 저장
-      copy:
-        dest: "{{ lookup('env', 'RESULT_PATH') }}/{{ inventory_hostname }}_{{ run_timestamp }}_action.json"
-        content: "{{ {
-          'TIMESTAMP': run_timestamp,
-          'HOSTNAME': inventory_hostname,
-          'OS_TYPE': os_type,
-          'OS_VERSION': os_version,
-          'ACTION_MODE': action_mode,
-          'BACKUP_DIR': backup_dir,
-          'ACTION_COUNT': action_results | length,
-          'RESULTS': action_results
-        } | to_nice_json(ensure_ascii=False) }}"
-        mode: '0644'
-      delegate_to: localhost
-      become: no
+      always:
+        - name: 🏁 조치 프로세스 종료
+          debug:
+            msg: "모든 조치 태스크가 완료되었습니다."

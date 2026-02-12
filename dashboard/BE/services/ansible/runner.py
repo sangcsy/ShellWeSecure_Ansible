@@ -51,7 +51,7 @@ def run_scan(server_name: str) -> str:
     extra_vars = f"history_id={history_id} api_url={api_url} job_type=SCAN"
 
     command = [
-        "ansible-playbook", str(settings.PLAYBOOK_PATH / "simple-check.yml"),
+        "ansible-playbook", str(settings.PLAYBOOK_PATH / "simple_check.yml"),
         # "-i", str(settings.INVENTORY_PATH / "hosts.yml"),
         "--limit", server_name,
         "-e", extra_vars
@@ -74,7 +74,7 @@ def run_action(server_name: str, action_codes: List[str]) -> str:
     extra_vars = f"history_id={history_id} api_url={api_url} target_codes={','.join(action_codes)} job_type=ACTION"
 
     command = [
-        "ansible-playbook", str(settings.PLAYBOOK_PATH / "simple-action.yml"),
+        "ansible-playbook", str(settings.PLAYBOOK_PATH / "simple_action.yml"),
         "-i", str(settings.INVENTORY_PATH),
         "-l", server_name,
         "-e", extra_vars
