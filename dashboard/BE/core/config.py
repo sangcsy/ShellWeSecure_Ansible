@@ -36,4 +36,4 @@ if __name__ == "__main__":
     print(settings.PLAYBOOK_PATH)
     print(settings.INVENTORY_PATH)
     print(settings.LOG_PATH)
-    print(settings.RESULTS_PATH)
+    print(settings.SCAN_RESULTS_PATH)
