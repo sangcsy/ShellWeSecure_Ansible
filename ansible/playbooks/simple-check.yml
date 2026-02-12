@@ -90,7 +90,7 @@
       always:
         - name: 📡 백엔드로 결과 전송 (Callback)
           uri:
-            url: "{{ api_url }}{{ history_id }}"
+            url: "{{ api_url }}"
             method: POST
             body_format: json
             body:
