@@ -1,135 +1,80 @@
 #!/bin/bash
 
-####################################################################
-# KISA 취약점 분석: U-35
-# 항목명: 공유 서비스에 대한 익명 접근 제한
-# 대상 OS: Rocky Linux 9
+################################################################################
+# KISA 취약점 분석: U-34
+# 항목명: Finger 서비스 비활성화
+# Rocky Linux 9 최적화 버전
+#
 # 판단 기준:
-#   양호: 공유 서비스에 대해 익명 접근을 제한한 경우
-#   취약: 공유 서비스에 대해 익명 접근을 허용한 경우
+#   양호: Finger 서비스 비활성화 및 포트 미리스닝
+#   취약: Finger 서비스 활성화 또는 79번 포트 리스닝
 # 위험도: 상
-####################################################################
+################################################################################
 
 status="양호"
-current_state="공유 서비스 미사용 또는 익명 접근 제한"
+current_state="Finger 서비스 비활성화 상태"
 
-service_used=false
-vuln_reasons=()
-manual_reasons=()
-
-check_service_active() {
-    systemctl is-active "$1" &>/dev/null
-}
+reasons=()
 
 # --------------------------------------------------
-# 1. vsftpd 점검
+# 1) systemd 기반 점검
 # --------------------------------------------------
-
-if rpm -q vsftpd &>/dev/null; then
-    service_used=true
-
-    if check_service_active vsftpd; then
-        vsftpd_confs=(/etc/vsftpd.conf /etc/vsftpd/vsftpd.conf)
-
-        for c in "${vsftpd_confs[@]}"; do
-            [[ -f "$c" ]] || continue
-
-            if grep -Eiv '^[[:space:]]*#' "$c" | \
-               grep -Eiq '^[[:space:]]*anonymous_enable[[:space:]]*=[[:space:]]*(YES|yes)'; then
-                vuln_reasons+=("vsftpd 익명 접근 허용 (${c})")
-            fi
-        done
+if command -v systemctl >/dev/null 2>&1; then
+  for unit in finger.service finger.socket; do
+    if systemctl is-active --quiet "$unit" 2>/dev/null; then
+      reasons+=("${unit} active")
     fi
+    if systemctl is-enabled --quiet "$unit" 2>/dev/null; then
+      reasons+=("${unit} enabled")
+    fi
+  done
 fi
 
 # --------------------------------------------------
-# 2. ProFTPD 점검 (EPEL 설치 환경 대응)
+# 2) 포트 리스닝 점검 (핵심)
 # --------------------------------------------------
-
-if rpm -q proftpd &>/dev/null; then
-    service_used=true
-
-    if check_service_active proftpd; then
-        for c in /etc/proftpd*.conf /etc/proftpd/conf.d/*.conf; do
-            [[ -f "$c" ]] || continue
-
-            if grep -Eiv '^[[:space:]]*#' "$c" | \
-               grep -Eiq '<Anonymous'; then
-                vuln_reasons+=("proftpd 익명 접근 허용 (${c})")
-            fi
-        done
-    fi
+if command -v ss >/dev/null 2>&1; then
+  if ss -lntup 2>/dev/null | grep -Eq ':79\b'; then
+    reasons+=("포트 79 리스닝 중 (Finger 서비스)")
+  fi
 fi
 
 # --------------------------------------------------
-# 3. NFS 점검
+# 3) 프로세스 기반 보조 점검
 # --------------------------------------------------
-
-if rpm -q nfs-utils &>/dev/null; then
-    service_used=true
-
-    if check_service_active nfs-server && [[ -f /etc/exports ]]; then
-
-        # 전체 공개 export 탐지
-        if grep -Eiq '^[^#].*\*[[:space:]]*\(' /etc/exports; then
-            vuln_reasons+=("NFS 전체 공개 export 설정 존재 (/etc/exports)")
-        fi
-
-        # root 권한 제한 해제 탐지
-        if grep -Eiq 'no_root_squash' /etc/exports; then
-            vuln_reasons+=("NFS no_root_squash 설정 존재 (/etc/exports)")
-        fi
-    fi
+if ps -ef 2>/dev/null | grep -E '[f]ingerd' >/dev/null; then
+  reasons+=("fingerd 프로세스 실행 중")
 fi
 
 # --------------------------------------------------
-# 4. Samba 점검
+# 4) xinetd 존재 시 보조 점검
 # --------------------------------------------------
+xinetd_finger="/etc/xinetd.d/finger"
 
-if rpm -q samba &>/dev/null; then
-    service_used=true
+if [[ -f "$xinetd_finger" ]]; then
+  disable_val="$(
+    awk -F= '
+      /^[[:space:]]*#/ {next}
+      {
+        gsub(/[[:space:]]+/, "", $0)
+        if (tolower($1)=="disable") { val=tolower($2) }
+      }
+      END { if (val!="") print val }
+    ' "$xinetd_finger"
+  )"
 
-    if check_service_active smb && [[ -f /etc/samba/smb.conf ]]; then
-
-        if grep -Eiv '^[[:space:]]*#' /etc/samba/smb.conf | \
-           grep -Eiq 'guest[[:space:]]+ok[[:space:]]*=[[:space:]]*yes'; then
-            vuln_reasons+=("Samba guest ok=yes 설정 존재")
-        fi
-
-        if grep -Eiv '^[[:space:]]*#' /etc/samba/smb.conf | \
-           grep -Eiq 'map[[:space:]]+to[[:space:]]+guest[[:space:]]*=[[:space:]]*Bad User'; then
-            vuln_reasons+=("Samba map to guest=Bad User 설정 존재")
-        fi
-    fi
+  if [[ "$disable_val" == "no" ]]; then
+    reasons+=("${xinetd_finger}에서 disable=no (활성)")
+  fi
 fi
 
 # --------------------------------------------------
-# 5. 기본 ftp/anonymous 계정 존재 여부
+# 5) 최종 판정
 # --------------------------------------------------
-
-if [[ -r /etc/passwd ]]; then
-    if awk -F: '$1=="ftp" || $1=="anonymous"' /etc/passwd | \
-       grep -vqE '/sbin/nologin|/bin/false'; then
-        vuln_reasons+=("로그인 가능한 ftp/anonymous 계정 존재")
-    fi
-fi
-
-# --------------------------------------------------
-# 최종 판정
-# --------------------------------------------------
-
-if (( ${#vuln_reasons[@]} > 0 )); then
-    status="취약"
-    current_state=$(printf "%s; " "${vuln_reasons[@]}")
-    current_state="${current_state%; }"
-
-elif [[ "$service_used" == false ]]; then
-    status="양호"
-    current_state="공유 서비스 미사용"
-
-else
-    status="양호"
-    current_state="공유 서비스 사용 중이나 익명 접근 설정 미검출"
+if (( ${#reasons[@]} > 0 )); then
+  status="취약"
+  current_state="$(printf '%s; ' "${reasons[@]}")"
+  current_state="${current_state%; }"
 fi
 
 printf "%s\n%s\n" "$status" "$current_state"
