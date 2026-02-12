@@ -1,6 +1,7 @@
-from fastapi import APIRouter, BackgroundTasks, HTTPException
-from pydantic import BaseModel
-from typing import List
+from typing import List, Optional
+
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
+from pydantic import BaseModel, Field
 
 from models.schemas import AnsibleResultPayload, ActionRequest, AnsibleScriptPayload, AnsibleTaskResult, JobType, ActionStatusResponse
 from services.ansible.runner import (
@@ -19,27 +20,43 @@ router = APIRouter(
 history_repo = HistoryRepository()
 action_repo = ActionRepository()
 
+class ScanRunRequest(BaseModel):
+    server_name: Optional[str] = Field(default=None, alias="serverName")
+
+    class Config:
+        populate_by_name = True
+
 # --------------------------------------------------
-# 1. 실행 (Trigger) API -> #TODO FE에서 status:started 받으면 폴링 시작
+# 1. 실행 (Trigger) API
 # --------------------------------------------------
 @router.post("/diagnostics/run")
-def run_one_scan(server_name: str):
+def run_one_scan(
+    req: Optional[ScanRunRequest] = None,
+    server_name: Optional[str] = Query(default=None)
+):
     """
     특정 서버에 대해 Ansible 진단 실행
     """
+    resolved_server_name = (
+        (req.server_name if req else None)
+        or server_name
+    )
+    if not resolved_server_name:
+        raise HTTPException(status_code=422, detail="serverName or server_name is required")
+
     servers = get_server_list()
-    if server_name not in servers:
+    if resolved_server_name not in servers:
         raise HTTPException(
             status_code=404,
-            detail=f"서버 '{server_name}'을(를) 찾을 수 없습니다.\n대상 서버: {servers}"
+            detail=f"서버 '{resolved_server_name}'을(를) 찾을 수 없습니다.\n대상 서버: {servers}"
         )
 
-    history_id = run_scan(server_name)
+    history_id = run_scan(resolved_server_name)
 
     return {
         "status": "started",
-        "historyId": history_id, 
-        "serverName": server_name
+        "historyId": history_id,
+        "serverName": resolved_server_name
     }
 
 
@@ -75,12 +92,12 @@ def run_one_action(server_name: str, req: ActionRequest):
             status_code=404,
             detail=f"서버 '{server_name}'을(를) 찾을 수 없습니다.\n대상 서버: {servers}"
         )
-        
+
     history_id = run_action(server_name, req.target_codes)
 
     return {
         "status": "started",
-        "historyId": history_id, 
+        "historyId": history_id,
         "serverName": server_name
     }
 
@@ -100,7 +117,7 @@ def receive_scan_result(history_id: str, payload: AnsibleResultPayload):
         status=payload.status,
         result_data=full_result_data  # 전체 데이터를 통째로 넘김
     )
-    
+
     return {"status": "ok", "received_id": history_id}
 
 @router.post("/action/check_result/{history_id}")
@@ -116,7 +133,7 @@ def receive_action_result(history_id: str, payload: AnsibleScriptPayload):
         status=payload.status,
         result_data=full_result_data
     )
-    
+
     return {"status": "ok", "received_id": history_id}
 
 @router.post("/action/check_result/{history_id}/{code}")
@@ -138,7 +155,7 @@ def receive_action_task_result(history_id: str, code: str, payload: AnsibleTaskR
         item_status=payload.status,
         item_result=item_data
     )
-    
+
     return {"status": "ok", "updated_code": code}
 
 #--------------------------------------------------
@@ -155,10 +172,10 @@ async def get_scan_status(history_id: str):
             status_code=404,
             detail=f"History ID '{history_id}' not found."
         )
-    
+
     return {
         "historyId": history_id,
-        "status": record.status
+        "status": record["status"]
     }
 
 @router.get("/action/status/{history_id}", response_model=ActionStatusResponse)
@@ -167,8 +184,8 @@ async def get_action_status(history_id: str):
     [Polling] 특정 조치 이력(history_id)의 실시간 진행 상태 조회
     """
     status_data = action_repo.get_status(history_id)
-    
+
     if not status_data:
         raise HTTPException(status_code=404, detail="Action history not found")
-        
+
     return status_data

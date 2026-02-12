@@ -32,6 +32,12 @@ def get_category_distribution(history_id: str):
     category_stats = result_repo.get_category(history_id)
     return category_stats
 
+@router.get("/stats/{history_id}/category", response_model=List[CategoryStat])
+def get_category_distribution_legacy(history_id: str):
+    """FE 구버전 경로 호환용"""
+    category_stats = result_repo.get_category(history_id)
+    return category_stats
+
 
 @router.get("/dashboard/{history_id}/{code}", response_model=Vulnerability)
 def get_specific_vulnerability_detail(history_id: str, code: str):

@@ -19,10 +19,12 @@ load_dotenv(dotenv_path=settings.DOTENV_PATH)
 history_repo = HistoryRepository()
 
 
-def __run_cmd(command: List[str], history_id: str, job_type: JobType) -> bool:
+def __run_cmd(command: List[str], history_id: str, job_type: JobType, result_path: str = None) -> bool:
     """Ansible 명령어 실행 공통 함수"""
 
     env_vars = os.environ.copy()
+    if result_path:
+        env_vars["RESULT_PATH"] = str(result_path)
     try:
         subprocess.Popen(
             command,
@@ -44,7 +46,8 @@ def run_scan(server_name: str) -> str:
     history_id = history_repo.generate_history_id()
     history_repo.create_record(history_id, server_name, job_type=JobType.SCAN)
 
-    api_url = f"http://localhost:8000/api/v1/scan/check_result/"
+    api_url = f"http://localhost:8000/api/v1/scan/check_result/{history_id}"
+
     extra_vars = f"history_id={history_id} api_url={api_url} job_type=SCAN"
 
     command = [
@@ -53,7 +56,7 @@ def run_scan(server_name: str) -> str:
         "--limit", server_name,
         "-e", extra_vars
     ]
-    __run_cmd(command, history_id, JobType.SCAN)
+    __run_cmd(command, history_id, JobType.SCAN, result_path=str(settings.SCAN_RESULTS_PATH))
     return history_id
 
 # --------------------------------------------------
@@ -65,8 +68,8 @@ def run_action(server_name: str, action_codes: List[str]) -> str:
     """
     history_id = history_repo.generate_history_id()
     history_repo.create_record(history_id, server_name, job_type=JobType.ACTION, target_codes=action_codes)
-    
-    api_url = f"http://localhost:8000/api/v1/action/check_result/"
+
+    api_url = f"http://localhost:8000/api/v1/action/check_result/{history_id}"
 
     extra_vars = f"history_id={history_id} api_url={api_url} target_codes={','.join(action_codes)} job_type=ACTION"
 
@@ -77,8 +80,8 @@ def run_action(server_name: str, action_codes: List[str]) -> str:
         "-e", extra_vars
     ]
 
-    __run_cmd(command, history_id, JobType.ACTION)
-    
+    __run_cmd(command, history_id, JobType.ACTION, result_path=str(settings.ACTION_RESULTS_PATH))
+
     return history_id
 
 # --------------------------------------------------
@@ -93,7 +96,7 @@ def get_server_list() -> List[str]:
     try:
         with open(settings.INVENTORY_PATH, "r", encoding="utf-8") as f:
             data = yaml.safe_load(f)
-            
+
         def extract_hosts(node):
             if isinstance(node, dict):
                 if 'hosts' in node:
@@ -107,7 +110,7 @@ def get_server_list() -> List[str]:
             extract_hosts(data)
     except Exception as e:
         print(f"⚠️ [Runner] 인벤토리 파싱 실패: {e}")
-        
+
     return sorted(list(servers))
 
 if __name__ == "__main__":
