@@ -52,7 +52,7 @@ def run_scan(server_name: str) -> str:
 
     command = [
         "ansible-playbook", str(settings.PLAYBOOK_PATH / "simple_check.yml"),
-        # "-i", str(settings.INVENTORY_PATH / "hosts.yml"),
+        "-i", str(settings.INVENTORY_PATH),
         "--limit", server_name,
         "-e", extra_vars
     ]
