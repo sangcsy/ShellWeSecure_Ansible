@@ -2,6 +2,12 @@ import { Link } from "react-router-dom";
 import { Shield, Clock, Wifi, WifiOff, Sun, Moon } from "lucide-react";
 import { useEffect, useState } from "react";
 
+interface AppHeaderProps {
+  isDarkMode: boolean;
+  onToggleDarkMode: () => void;
+  scanStatus?: string;
+}
+
 export function AppHeader({
   isDarkMode,
   onToggleDarkMode,
