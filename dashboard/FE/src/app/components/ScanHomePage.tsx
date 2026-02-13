@@ -20,9 +20,10 @@ type Server = {
 
 type ScanHistoryItem = {
   historyId: string;
-  serverId: string;
+  serverId?: string;   // ✅ 필수 -> optional 로
   serverName: string;
-  startedAt: string; // ISO
+  jobType?: "SCAN";    // ✅ home/history에 있음(선택)
+  startedAt: string;
   durationSec?: number;
   status: ScanStatus;
   summary?: {
@@ -31,6 +32,7 @@ type ScanHistoryItem = {
     critical: number;
   };
 };
+
 
 
 type ScanHomePageProps = {
@@ -146,12 +148,12 @@ const fetchStatus = useCallback(async () => {
     setStatusLoading(true);
     setStatusError(null);
 
-    const res = await fetch("/api/v1/diagnostics/status", {
+    const res = await fetch("/api/v1/home/history", {
       method: "GET",
       headers: { accept: "application/json" },
     });
 
-    if (!res.ok) throw new Error(`GET /api/v1/diagnostics/status 실패: ${res.status}`);
+    if (!res.ok) throw new Error(`GET /api/v1/home/history 실패: ${res.status}`);
 
     const data: ScanHistoryItem[] = await res.json();
     setStatusList(data ?? []);
@@ -183,7 +185,7 @@ useEffect(() => {
   const latestByServer = useMemo(() => {
     const map = new Map<string, ScanHistoryItem>();
     for (const h of statusList) {
-      map.set(h.serverId, h);
+      map.set(h.serverName, h);
     }
     return map;
   }, [statusList]);
@@ -226,10 +228,10 @@ useEffect(() => {
   
 
 
-  const handleScanServer = async (serverId: string) => {
+  const handleScanServer = async (serverName: string) => {
     try {
-      setBusyServerId(serverId);
-      await props.onScanServer?.(serverId);  // 진단 실행
+      setBusyServerId(serverName);
+      await props.onScanServer?.(serverName);  // 진단 실행
       await fetchStatus();                  // ✅ 왼쪽 최신상태 갱신
     } finally {
       setBusyServerId(null);
@@ -334,12 +336,12 @@ useEffect(() => {
               )}
 
               {!statusLoading && !statusError && statusList.map((item) => {
-                const busy = busyServerId === item.serverId;
+                const busy = busyServerId === item.serverName;
                 const hasRun = normalizeDatetime(item.startedAt) !== null;
 
                 return (
                   <div
-                    key={item.serverId}
+                    key={item.serverName}
                     className={`border ${borderColor} ${isDarkMode ? "bg-zinc-950/60" : "bg-white"} p-2 rounded`}
                   >
                     <div className="flex items-start justify-between gap-2">
@@ -371,8 +373,8 @@ useEffect(() => {
 
                       <div className="flex flex-col items-end gap-2 shrink-0">
                         <button
-                          // ✅ 컨테이너 onScanServer는 "serverId"를 받으니까 그대로 item.serverId 전달
-                          onClick={() => handleScanServer(item.serverId)}
+                          // ✅ 컨테이너 onScanServer는 "serverName"을 받으니까 그대로 item.serverName 전달
+                          onClick={() => handleScanServer(item.serverName)}
                           disabled={busy}
                           className={`px-2 py-1 rounded border ${busy ? "opacity-60 cursor-not-allowed" : ""}
                             border-orange-900/50 bg-orange-500/10 text-orange-500 hover:bg-orange-500/20 transition-colors

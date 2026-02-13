@@ -93,22 +93,25 @@ export default function ScanHomeContainer() {
 
 
   const runDiagnosis = useCallback(async (serverName: string) => {
-    const res = await fetch("/api/v1/diagnostics/run", {
+    const url = `/api/v1/diagnostics/run?server_name=${encodeURIComponent(serverName)}`;
+
+    const res = await fetch(url, {
       method: "POST",
       headers: {
         accept: "application/json",
-        "Content-Type": "application/json",
+        // ✅ 바디 없으니까 Content-Type도 굳이 필요 없음
       },
-      body: JSON.stringify({ serverName }),
+      // ✅ body 없음
     });
 
     if (!res.ok) {
-      const text = await res.text();
-      throw new Error(`POST /api/v1/diagnostics/run 실패: ${res.status} ${text}`);
+      const text = await res.text().catch(() => "");
+      throw new Error(`POST ${url} 실패: ${res.status} ${text}`);
     }
 
-    return res.json();
+    return res.json() as Promise<{ status: string; historyId: string; serverName: string }>;
   }, []);
+
 
   const onScanServer = useCallback(
     async (serverIdOrName: string) => {
