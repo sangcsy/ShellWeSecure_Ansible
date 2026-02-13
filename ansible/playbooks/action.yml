@@ -23,7 +23,7 @@
     emergency_stop: true
 
     # Slack 알림 설정 (선택사항)
-    slack_webhook_url: "SLACK_WEBHOOK_URL_REMOVED"
+    slack_webhook_url: "{{ lookup('env', 'SLACK_WEBHOOK_URL') | default('', true) }}"
     enable_slack_notification: false
     # ======================================
 
