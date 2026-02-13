@@ -4,6 +4,7 @@ import { Button } from "./ui/button";
 import { Eye, Loader2 } from "lucide-react";
 import { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { Checkbox } from "./ui/checkbox";
+import { getDashboardTheme } from "./ui/dashboard-theme";
 import {
   AlertDialog,
   AlertDialogContent,
@@ -60,7 +61,7 @@ function severityUi(sev: Severity) {
     case "medium":
       return { label: "중간", dot: "text-yellow-400" };
     case "low":
-      return { label: "낮음", dot: "text-gray-400" };
+      return { label: "낮음", dot: "text-zinc-400" };
   }
 }
 
@@ -73,14 +74,14 @@ function statusUi(st: Status) {
     case "수동 확인 필요":
       return { text: "[수동]", cls: "text-yellow-400" };
     case "점검 불가":
-      return { text: "[불가]", cls: "text-gray-400" };
+      return { text: "[불가]", cls: "text-zinc-400" };
   }
 }
 
 function runStateUi(s: RemediationState) {
   switch (s) {
     case "idle":
-      return { label: "대기", cls: "text-gray-400" };
+      return { label: "대기", cls: "text-zinc-400" };
     case "running":
       return { label: "진행중", cls: "text-yellow-400" };
     case "success":
@@ -109,13 +110,13 @@ export function RemediationModal({
   onRemediateSelected,
   onOpenDetail,
 }: Props) {
-  // 스샷 느낌: 진한 다크 + 얇은 라인
-  const modalBg = isDarkMode ? "bg-[#0b0b0c]" : "bg-white";
-  const cardBg = isDarkMode ? "bg-[#0f0f10]" : "bg-white";
-  const border = isDarkMode ? "border-white/10" : "border-gray-200";
-  const text = isDarkMode ? "text-gray-200" : "text-gray-900";
-  const sub = isDarkMode ? "text-gray-500" : "text-gray-600";
-  const hover = isDarkMode ? "hover:bg-white/5" : "hover:bg-gray-50";
+  const theme = getDashboardTheme(isDarkMode);
+  const { cardBg, borderColor, textPrimary, textSecondary, hoverBg, tableHeadBg } = theme;
+  const modalBg = cardBg;
+  const border = borderColor;
+  const text = textPrimary;
+  const sub = textSecondary;
+  const hover = hoverBg;
 
     // ✅ 체크 상태
   const [selected, setSelected] = useState<Record<string, boolean>>({});
@@ -260,8 +261,8 @@ export function RemediationModal({
                 className={[
                     "h-8 px-3 text-xs rounded border transition-colors",
                     isDarkMode
-                    ? "border-white/15 bg-zinc-900 text-gray-300 hover:bg-zinc-800"
-                    : "border-gray-300 bg-white text-gray-700 hover:bg-gray-100",
+                    ? "border-[#2a3339] bg-[#161d22] text-[#f1f5f9] hover:bg-[#1b252d]"
+                    : "border-[#cfd8de] bg-[#ffffff] text-[#1f2a33] hover:bg-[#eef3f6]",
                     "disabled:opacity-40 disabled:cursor-not-allowed",
                 ].join(" ")}
                 >
@@ -302,7 +303,7 @@ export function RemediationModal({
 
         <div className="max-h-[60vh] overflow-auto">
           <table className={`w-full text-[12px] ${text}`}>
-            <thead className={`sticky top-0 z-10 ${cardBg}`}>
+	            <thead className={`sticky top-0 z-10 ${tableHeadBg}`}>
               <tr className={`border-b ${border} ${sub}`}>
 
 
@@ -320,11 +321,11 @@ export function RemediationModal({
 
 
 
-                <th className="text-left py-3 px-4 font-normal w-[90px]">코드</th>
+                <th className="text-left py-3 px-4 font-normal w-[90px] whitespace-nowrap">코드</th>
                 <th className="text-left py-3 px-4 font-normal">검사항목</th>
                 <th className="text-left py-3 px-4 font-normal w-[120px]">카테고리</th>
                 <th className="text-left py-3 px-4 font-normal w-[90px]">상태</th>
-                <th className="text-left py-3 px-4 font-normal w-[90px]">심각도</th>
+                <th className="text-left py-3 px-4 font-normal w-[90px] whitespace-nowrap">심각도</th>
                 <th className="text-left py-3 px-4 font-normal w-[110px]">날짜</th>
                 <th className="text-left py-3 px-4 font-normal w-[170px]"></th>
               </tr>
@@ -363,7 +364,7 @@ export function RemediationModal({
                     
                     
                     {/* 코드 */}
-                    <td className="py-3 px-4 align-top text-orange-500">
+                    <td className="py-3 px-4 align-top text-orange-500 whitespace-nowrap">
                       {v.code}
                     </td>
 
@@ -389,8 +390,8 @@ export function RemediationModal({
                     </td>
 
                     {/* 심각도: 점 + 라벨 */}
-                    <td className="py-3 px-4 align-top">
-                      <div className="flex items-center gap-2">
+                    <td className="py-3 px-4 align-top whitespace-nowrap">
+                      <div className="inline-flex items-center gap-2 whitespace-nowrap">
                         <span className={`${sevUi.dot}`}>●</span>
                         <span className={sub}>{sevUi.label}</span>
                       </div>
@@ -419,8 +420,8 @@ export function RemediationModal({
                             className={[
                                 "h-8 px-3 text-[11px] rounded border transition-colors flex items-center gap-2",
                                 isDarkMode
-                                ? "border-white/15 bg-zinc-900 text-gray-300 hover:bg-zinc-800"
-                                : "border-gray-300 bg-white text-gray-700 hover:bg-gray-100",
+                                ? "border-[#2a3339] bg-[#161d22] text-[#f1f5f9] hover:bg-[#1b252d]"
+                                : "border-[#cfd8de] bg-[#ffffff] text-[#1f2a33] hover:bg-[#eef3f6]",
                                 "disabled:opacity-40 disabled:cursor-not-allowed",
                             ].join(" ")}
                             >
@@ -455,7 +456,7 @@ export function RemediationModal({
           if (!v) closeConfirmFlow();
         }}
       >
-        <AlertDialogContent className={isDarkMode ? "bg-zinc-950 border-zinc-800 text-gray-200" : ""}>
+        <AlertDialogContent className={`${modalBg} ${border} ${text}`}>
           <AlertDialogHeader>
             <AlertDialogTitle>
               정말 조치하시겠습니까?
@@ -473,13 +474,13 @@ export function RemediationModal({
                 <span className="text-orange-500 mr-2">{currentConfirmItem.code}</span>
                 <span>{currentConfirmItem.title}</span>
               </div>
-              <div className="text-xs text-gray-500">현재 상태</div>
+              <div className={`text-xs ${sub}`}>현재 상태</div>
               <div className="text-xs rounded border p-2">{currentConfirmItem.currentState}</div>
-              <div className="text-xs text-gray-500">조치 후 기대 상태</div>
+              <div className={`text-xs ${sub}`}>조치 후 기대 상태</div>
               <div className="text-xs rounded border p-2 text-green-500">{currentConfirmItem.recommendedState}</div>
-              <div className="text-xs text-gray-500">점검/변경 관련 명령</div>
+              <div className={`text-xs ${sub}`}>점검/변경 관련 명령</div>
               <div className="text-xs rounded border p-2 font-mono">{currentConfirmItem.inspectionCode || "-"}</div>
-              <div className="text-xs text-gray-500">예상 영향</div>
+              <div className={`text-xs ${sub}`}>예상 영향</div>
               <div className="text-xs rounded border p-2">{currentConfirmItem.operationalMeaning || "-"}</div>
             </div>
           )}

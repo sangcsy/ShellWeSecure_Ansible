@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from "react";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { Bot, Send, Loader2, User } from "lucide-react";
 import { Input } from "./ui/input";
+import { getDashboardTheme } from "./ui/dashboard-theme";
 
 interface Message {
   role: "user" | "assistant";
@@ -36,12 +37,10 @@ export function SecurityChatbot({ isDarkMode, vulnerabilities }: SecurityChatbot
     scrollToBottom();
   }, [messages]);
 
-  const cardBg = isDarkMode ? "bg-zinc-950" : "bg-gray-50";
-  const borderColor = isDarkMode ? "border-zinc-800" : "border-gray-200";
-  const textPrimary = isDarkMode ? "text-gray-300" : "text-gray-900";
-  const textSecondary = isDarkMode ? "text-gray-500" : "text-gray-600";
+  const theme = getDashboardTheme(isDarkMode);
+  const { cardBg, borderColor, textPrimary, textSecondary, hoverBg } = theme;
   const userMsgBg = isDarkMode ? "bg-orange-900/30" : "bg-orange-100";
-  const assistantMsgBg = isDarkMode ? "bg-zinc-900" : "bg-gray-100";
+  const assistantMsgBg = isDarkMode ? "bg-[#161d22]" : "bg-[#edf2f5]";
 
   const sendMessage = async () => {
     if (!input.trim() || isLoading) return;
@@ -216,7 +215,7 @@ ${vulnerabilities.map(v => `
             </div>
             {message.role === "user" && (
               <div className="shrink-0">
-                <User className="size-5 text-gray-500" />
+                <User className={`size-5 ${textSecondary}`} />
               </div>
             )}
           </div>
@@ -247,7 +246,7 @@ ${vulnerabilities.map(v => `
           <button
             onClick={sendMessage}
             disabled={isLoading || !input.trim()}
-            className={`px-3 py-2 rounded border ${borderColor} ${cardBg} hover:bg-orange-500/10 transition-colors disabled:opacity-50 disabled:cursor-not-allowed`}
+            className={`px-3 py-2 rounded border ${borderColor} ${cardBg} ${hoverBg} transition-colors disabled:opacity-50 disabled:cursor-not-allowed`}
           >
             {isLoading ? (
               <Loader2 className="size-4 animate-spin" />

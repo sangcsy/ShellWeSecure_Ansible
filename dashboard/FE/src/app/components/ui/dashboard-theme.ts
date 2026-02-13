@@ -13,27 +13,27 @@ export type DashboardThemeTokens = {
 export function getDashboardTheme(isDarkMode: boolean): DashboardThemeTokens {
   if (isDarkMode) {
     return {
-      bgColor: "bg-black",
-      cardBg: "bg-zinc-950/95",
-      borderColor: "border-zinc-700",
-      textPrimary: "text-gray-300",
-      textSecondary: "text-gray-500",
-      hoverBg: "hover:bg-zinc-900/70",
-      panelShadow: "shadow-lg shadow-black/35",
-      tableHeadBg: "bg-zinc-900",
-      dividerTone: "text-gray-700",
+      bgColor: "bg-[#0b0f10]",
+      cardBg: "bg-[#11161a]",
+      borderColor: "border-[#2a3339]",
+      textPrimary: "text-[#f1f5f9]",
+      textSecondary: "text-[#9fb0b8]",
+      hoverBg: "hover:bg-[#182127]",
+      panelShadow: "shadow-lg shadow-black/40",
+      tableHeadBg: "bg-[#161d22]",
+      dividerTone: "text-[#5d707a]",
     };
   }
 
   return {
-    bgColor: "bg-slate-100",
-    cardBg: "bg-white",
-    borderColor: "border-slate-300",
-    textPrimary: "text-gray-900",
-    textSecondary: "text-gray-600",
-    hoverBg: "hover:bg-slate-50",
-    panelShadow: "shadow-md shadow-slate-300/60",
-    tableHeadBg: "bg-slate-100",
-    dividerTone: "text-gray-400",
+    bgColor: "bg-[#f3f6f8]",
+    cardBg: "bg-[#ffffff]",
+    borderColor: "border-[#cfd8de]",
+    textPrimary: "text-[#1f2a33]",
+    textSecondary: "text-[#586974]",
+    hoverBg: "hover:bg-[#eef3f6]",
+    panelShadow: "shadow-md shadow-slate-300/55",
+    tableHeadBg: "bg-[#edf2f5]",
+    dividerTone: "text-[#9aabb5]",
   };
 }

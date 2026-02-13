@@ -12,6 +12,9 @@ import {
   Play,
   ArrowRight,
   RefreshCcw,
+  CheckCircle2,
+  Loader2,
+  AlertTriangle,
 } from "lucide-react";
 
 type ScanStatus = "완료" | "진행중" | "실패";
@@ -97,26 +100,29 @@ function formatTime(dt: string) {
 }
 
 
-function statusColor(status: ScanStatus, isDark: boolean) {
-  if (isDark) {
-    switch (status) {
-      case "완료":
-        return "text-green-500";
-      case "진행중":
-        return "text-yellow-500";
-      case "실패":
-        return "text-red-500";
-    }
-  } else {
-    switch (status) {
-      case "완료":
-        return "text-green-600";
-      case "진행중":
-        return "text-yellow-600";
-      case "실패":
-        return "text-red-600";
-    }
+function getScanStatusBadgeMeta(status: ScanStatus, isDark: boolean) {
+  if (status === "완료") {
+    return {
+      icon: CheckCircle2,
+      className: isDark
+        ? "text-green-300 bg-green-500/15 border-green-500/40"
+        : "text-green-700 bg-green-100 border-green-300",
+    };
   }
+  if (status === "진행중") {
+    return {
+      icon: Loader2,
+      className: isDark
+        ? "text-yellow-200 bg-yellow-500/15 border-yellow-500/40"
+        : "text-yellow-700 bg-yellow-100 border-yellow-300",
+    };
+  }
+  return {
+    icon: AlertTriangle,
+    className: isDark
+      ? "text-red-300 bg-red-500/15 border-red-500/40"
+      : "text-red-700 bg-red-100 border-red-300",
+  };
 }
 
 export function ScanHomePage(props: ScanHomePageProps) {
@@ -141,6 +147,10 @@ export function ScanHomePage(props: ScanHomePageProps) {
   const [statusFilter, setStatusFilter] = useState<ScanStatus | "전체">("전체");
 
   const servers = props.servers ?? [];
+  const serverByName = useMemo(
+    () => Object.fromEntries(servers.map((server) => [server.name, server])),
+    [servers]
+  );
 
 
   // ✅ [NEW] 서버별 최신 진단 이력 (대시보드 메인용)
@@ -284,7 +294,7 @@ useEffect(() => {
 
 
   return (
-    <div className={`h-screen ${bgColor} ${textPrimary} p-4 font-mono overflow-hidden flex flex-col`}>
+    <div className={`min-h-screen lg:h-screen ${bgColor} ${textPrimary} p-3 sm:p-4 font-mono overflow-x-hidden flex flex-col`}>
       <div className="flex-1 flex flex-col gap-3 min-h-0">
         {/* Header */}
         <div className={`border ${borderColor} ${cardBg} ${panelShadow} p-3 shrink-0`}>
@@ -296,9 +306,9 @@ useEffect(() => {
         </div>
 
         {/* Main layout */}
-        <div className="flex-1 grid grid-cols-12 gap-3 min-h-0">
+        <div className="flex-1 grid grid-cols-1 lg:grid-cols-12 gap-3 min-h-0">
           {/* Left: Recent per server */}
-          <div className="col-span-4 flex flex-col gap-3 min-h-0">
+          <div className="col-span-12 lg:col-span-4 flex flex-col gap-3 min-h-0">
             {/* Stats */}
             <div className="grid grid-cols-2 gap-2 shrink-0">
               {/* 이력 */}
@@ -344,7 +354,7 @@ useEffect(() => {
                   모두 진단하기
                 </button>
 
-                <div className={`text-[10px] ${textSecondary} mt-2`}>
+                <div className={`text-xs ${textSecondary} mt-2`}>
                   전체 서버 대상 점검
                 </div>
               </div>
@@ -373,7 +383,7 @@ useEffect(() => {
                 </>
               )}
               {!statusLoading && statusError && (
-                <div className={`text-[10px] ${textSecondary}`}>상태 조회 실패: {statusError}</div>
+                <div className={`text-xs ${textSecondary}`}>상태 조회 실패: {statusError}</div>
               )}
 
               {!statusLoading && !statusError && statusList.map((item) => {
@@ -383,7 +393,7 @@ useEffect(() => {
                 return (
                   <div
                     key={item.serverName}
-                    className={`border ${borderColor} ${isDarkMode ? "bg-zinc-950/60" : "bg-white"} p-2 rounded`}
+                    className={`border ${borderColor} ${cardBg} p-2 rounded`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
@@ -392,34 +402,40 @@ useEffect(() => {
                           <span className="text-orange-500 text-xs">{item.displayName || item.serverName}</span>
 
                           {/* IP는 status 응답에 없어서 SERVERS에서 찾아오기 */}
-                          <span className={`text-[10px] ${textSecondary} truncate`}>
-                            ({servers.find((s) => s.name === item.serverName)?.ip ?? "-"})
+                          <span className={`text-xs ${textSecondary} truncate`}>
+                            ({serverByName[item.serverName]?.ip ?? "-"})
                           </span>
                         </div>
 
                         {hasRun ? (
-                          <div className={`text-[10px] ${textSecondary} mt-1`}>
+                          <div className={`text-xs ${textSecondary} mt-1 flex flex-wrap items-center gap-1.5`}>
                             최근: {formatKoreanDate(item.startedAt)} {formatTime(item.startedAt)}{" "}
                             <span className={dividerTone}>|</span>{" "}
-                            <span className={statusColor(item.status, isDarkMode)}>[{item.status}]</span>
+                            <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 ${getScanStatusBadgeMeta(item.status, isDarkMode).className}`}>
+                              {(() => {
+                                const ScanStatusIcon = getScanStatusBadgeMeta(item.status, isDarkMode).icon;
+                                return <ScanStatusIcon className={`size-3 ${item.status === "진행중" ? "animate-spin" : ""}`} />;
+                              })()}
+                              {item.status}
+                            </span>
                           </div>
                         ) : (
-                          <div className={`text-[10px] ${textSecondary} mt-1`}>최근 진단 없음</div>
+                          <div className={`text-xs ${textSecondary} mt-1`}>최근 진단 없음</div>
                         )}
 
-                        <div className={`text-[10px] ${textSecondary} mt-1 truncate`}>
-                          OS: {servers.find((s) => s.name === item.serverName)?.os ?? "-"}
+                        <div className={`text-xs ${textSecondary} mt-1 truncate`}>
+                          OS: {serverByName[item.serverName]?.os ?? "-"}
                         </div>
                       </div>
 
                       <div className="flex flex-col items-end gap-2 shrink-0">
                         <button
                           // ✅ 컨테이너 onScanServer는 "serverName"을 받으니까 그대로 item.serverName 전달
-                          onClick={() => handleScanServer(item.serverName)}
-                          disabled={busy}
-                          className={`px-2 py-1 rounded border ${busy ? "opacity-60 cursor-not-allowed" : ""}
+                            onClick={() => handleScanServer(item.serverName)}
+                            disabled={busy}
+                            className={`px-2 py-1 rounded border ${busy ? "opacity-60 cursor-not-allowed" : ""}
                             border-orange-900/50 bg-orange-500/10 text-orange-500 hover:bg-orange-500/20 transition-colors
-                            flex items-center gap-1 text-[10px]`}
+                            flex items-center gap-1 text-xs`}
                           >
                             {busy ? <RefreshCcw className="size-3 animate-spin" /> : <Play className="size-3" />}
                             진단하기
@@ -431,7 +447,7 @@ useEffect(() => {
                                 e.stopPropagation();
                                 handleOpenHistory(item.historyId);
                               }}
-                              className={`px-2 py-1 rounded border ${borderColor} ${hoverBg} transition-colors flex items-center gap-1 text-[10px]`}
+                              className={`px-2 py-1 rounded border ${borderColor} ${hoverBg} transition-colors flex items-center gap-1 text-xs`}
                             >
                               <ArrowRight className="size-3" />
                               상세
@@ -441,7 +457,7 @@ useEffect(() => {
                       </div>
 
                       {item.summary && hasRun && (
-                        <div className={`mt-2 text-[10px] ${textSecondary} flex items-center gap-2`}>
+                        <div className={`mt-2 text-xs ${textSecondary} flex items-center gap-2`}>
                           <span>항목 {item.summary.total}</span>
                           <span className={dividerTone}>|</span>
                           <span className="text-red-500">취약 {item.summary.vulnerable}</span>
@@ -461,14 +477,14 @@ useEffect(() => {
           </div>
 
           {/* Right: History table */}
-          <div className="col-span-8 flex flex-col gap-3 min-h-0">
+          <div className="col-span-12 lg:col-span-8 flex flex-col gap-3 min-h-0">
             <div className={`border ${borderColor} ${cardBg} ${panelShadow} flex flex-col min-h-0 h-full`}>
               <div className={`p-3 border-b ${borderColor} shrink-0`}>
                 <div className="flex items-center justify-between mb-3">
                   <div className={`text-xs ${textSecondary} flex items-center gap-2`}>
                     <Shield className="size-3" />
                     <span>진단 이력</span>
-                    <span className={isDarkMode ? "text-gray-600" : "text-gray-400"}>
+                    <span className={dividerTone}>
                       ({filteredHistories.length}건)
                     </span>
                   </div>
@@ -531,13 +547,13 @@ useEffect(() => {
                 <table className="w-full text-xs">
                   <thead className={`sticky top-0 ${tableHeadBg}`}>
                     <tr className={`border-b ${borderColor} ${textSecondary}`}>
-                      <th className="text-left py-2 px-3 font-normal">날짜</th>
-                      <th className="text-left py-2 px-3 font-normal">시간</th>
-                      <th className="text-left py-2 px-3 font-normal">서버</th>
-                      <th className="text-left py-2 px-3 font-normal">상태</th>
-                      <th className="text-left py-2 px-3 font-normal">요약</th>
-                      <th className="text-left py-2 px-3 font-normal">이력ID</th>
-                      <th className="text-left py-2 px-3 font-normal"></th>
+                      <th className="text-left py-2.5 px-3 font-normal">날짜</th>
+                      <th className="text-left py-2.5 px-3 font-normal">시간</th>
+                      <th className="text-left py-2.5 px-3 font-normal">서버</th>
+                      <th className="text-left py-2.5 px-3 font-normal">상태</th>
+                      <th className="text-left py-2.5 px-3 font-normal">요약</th>
+                      <th className="text-left py-2.5 px-3 font-normal">이력ID</th>
+                      <th className="text-left py-2.5 px-3 font-normal"></th>
                     </tr>
                   </thead>
                     <tbody>
@@ -551,19 +567,34 @@ useEffect(() => {
                             key={h.historyId}
                             className={`border-b ${borderColor} ${hoverBg} transition-colors cursor-pointer`}
                             onClick={() => handleOpenHistory(h.historyId)}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                handleOpenHistory(h.historyId);
+                              }
+                            }}
+                            tabIndex={0}
+                            role="button"
+                            aria-label={`${h.displayName || h.serverName} 진단 상세 보기`}
                           >
-                            <td className={`py-2 px-3 ${textSecondary}`}>{date}</td>
-                            <td className={`py-2 px-3 ${textSecondary}`}>{time}</td>
-                            <td className="py-2 px-3">
+                            <td className={`py-3 px-3 ${textSecondary}`}>{date}</td>
+                            <td className={`py-3 px-3 ${textSecondary}`}>{time}</td>
+                            <td className="py-3 px-3">
                               <div className={textPrimary}>{h.displayName || h.serverName}</div>
-                              <div className={`text-[10px] ${textSecondary}`}>
-                                {servers.find((s) => s.name === h.serverName)?.ip ?? "-"}
+                              <div className={`text-xs ${textSecondary}`}>
+                                {serverByName[h.serverName]?.ip ?? "-"}
                               </div>
                             </td>
-                            <td className="py-2 px-3">
-                              <span className={`${statusColor(h.status, isDarkMode)}`}>[{h.status}]</span>
+                            <td className="py-3 px-3">
+                              <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 ${getScanStatusBadgeMeta(h.status, isDarkMode).className}`}>
+                                {(() => {
+                                  const ScanStatusIcon = getScanStatusBadgeMeta(h.status, isDarkMode).icon;
+                                  return <ScanStatusIcon className={`size-3 ${h.status === "진행중" ? "animate-spin" : ""}`} />;
+                                })()}
+                                {h.status}
+                              </span>
                             </td>
-                            <td className={`py-2 px-3 ${textSecondary}`}>
+                            <td className={`py-3 px-3 ${textSecondary}`}>
                               {sum ? (
                                 <div className="flex items-center gap-2 flex-wrap">
                                   <span>항목 {sum.total}</span>
@@ -574,14 +605,14 @@ useEffect(() => {
                                 "-"
                               )}
                             </td>
-                            <td className={`py-2 px-3 ${textSecondary}`}>{h.historyId}</td>
-                            <td className="py-2 px-3">
+                            <td className={`py-3 px-3 ${textSecondary}`}>{h.historyId}</td>
+                            <td className="py-3 px-3">
                               <button
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   handleOpenHistory(h.historyId);
                                 }}
-                                className={`px-2 py-1 rounded border ${borderColor} ${hoverBg} transition-colors flex items-center gap-1 text-[10px]`}
+                                className={`px-2 py-1 rounded border ${borderColor} ${hoverBg} transition-colors flex items-center gap-1 text-xs`}
                               >
                                 <ArrowRight className="size-3" />
                                 상세
@@ -624,8 +655,8 @@ useEffect(() => {
               </div>
 
               {/* Footer */}
-              <div className={`border-t ${borderColor} p-2 text-[10px] ${textSecondary} shrink-0`}>
-                <div className="flex items-center justify-between">
+              <div className={`border-t ${borderColor} p-2 text-xs ${textSecondary} shrink-0`}>
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <span className={textSecondary}>스캐너@로컬호스트</span>
                     <span className={`${dividerTone} mx-2`}>~</span>
