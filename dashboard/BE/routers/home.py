@@ -26,8 +26,8 @@ def get_dashboard_stats():
     """
     return history_repo.get_global_stats()
 
-@router.get("/home/{server_name}/history", response_model=List[HistoryItem])
-def get_server_history(server_name: str):
+@router.get("/home/history", response_model=List[HistoryItem])
+def get_server_history():
     """
     특정 서버의 진단 이력 리스트 반환
     """
