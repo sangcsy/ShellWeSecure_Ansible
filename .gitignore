@@ -12,3 +12,6 @@ dashboard/FE/node_modules/*
 __pycache__/
 *.py[cod]
 *$py.class
+
+docs/scan/results/*.json
+docs/actions/results/*.json
