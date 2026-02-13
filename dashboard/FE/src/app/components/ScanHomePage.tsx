@@ -1,5 +1,7 @@
 import { AppHeader } from "./Header";
-import { useMemo, useState, useEffect, useCallback  } from "react";
+import { useMemo, useState, useEffect, useCallback, useRef } from "react";
+import { toast } from "sonner";
+import { Skeleton } from "./ui/skeleton";
 import {
   Shield,
   Terminal,
@@ -115,8 +117,15 @@ function statusColor(status: ScanStatus, isDark: boolean) {
 }
 
 export function ScanHomePage(props: ScanHomePageProps) {
+  const THEME_STORAGE_KEY = "ui_theme_mode";
 
-  const [isDarkMode, setIsDarkMode] = useState(true);
+  const [isDarkMode, setIsDarkMode] = useState(() => {
+    if (typeof window === "undefined") return true;
+    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === "light") return false;
+    if (saved === "dark") return true;
+    return true;
+  });
   const handleOpenHistory = (historyId: string) => {
     props.onOpenHistory?.(historyId);
   };
@@ -143,11 +152,16 @@ export function ScanHomePage(props: ScanHomePageProps) {
 const [statusList, setStatusList] = useState<ScanHistoryItem[]>([]);
 const [statusLoading, setStatusLoading] = useState(false);
 const [statusError, setStatusError] = useState<string | null>(null);
+const hasLoadedStatusRef = useRef(false);
 
-const fetchStatus = useCallback(async () => {
+const fetchStatus = useCallback(async (opts?: { foreground?: boolean; silent?: boolean }) => {
+  const foreground = !!opts?.foreground || !hasLoadedStatusRef.current;
+  const silent = !!opts?.silent;
   try {
-    setStatusLoading(true);
-    setStatusError(null);
+    if (foreground) {
+      setStatusLoading(true);
+      setStatusError(null);
+    }
 
     const res = await fetch("/api/v1/home/history", {
       method: "GET",
@@ -158,11 +172,15 @@ const fetchStatus = useCallback(async () => {
 
     const data: ScanHistoryItem[] = await res.json();
     setStatusList(data ?? []);
+    hasLoadedStatusRef.current = true;
+    if (!silent) setStatusError(null);
   } catch (e: any) {
-    setStatusError(e?.message ?? "status 조회 실패");
-    setStatusList([]);
+    const msg = e?.message ?? "status 조회 실패";
+    setStatusError(msg);
+    if (!hasLoadedStatusRef.current) setStatusList([]);
+    if (!silent) toast.error("서버 상태 조회 실패", { description: msg });
   } finally {
-    setStatusLoading(false);
+    if (foreground) setStatusLoading(false);
   }
 }, []);
 
@@ -179,7 +197,7 @@ useEffect(() => {
       clearInterval(id);
       return;
     }
-    fetchStatus().catch(() => {});
+    fetchStatus({ silent: true }).catch(() => {});
   }, 1500);
 
   return () => clearInterval(id);
@@ -187,19 +205,25 @@ useEffect(() => {
 
 
 useEffect(() => {
-  fetchStatus();
+  fetchStatus({ foreground: true });
 }, [fetchStatus]);
 
+useEffect(() => {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(THEME_STORAGE_KEY, isDarkMode ? "dark" : "light");
+}, [isDarkMode]);
 
 
 
 
-  const bgColor = isDarkMode ? "bg-black" : "bg-white";
-  const cardBg = isDarkMode ? "bg-zinc-950" : "bg-gray-50";
-  const borderColor = isDarkMode ? "border-zinc-800" : "border-gray-200";
+
+  const bgColor = isDarkMode ? "bg-black" : "bg-slate-100";
+  const cardBg = isDarkMode ? "bg-zinc-950/95" : "bg-white";
+  const borderColor = isDarkMode ? "border-zinc-700" : "border-slate-300";
   const textPrimary = isDarkMode ? "text-gray-300" : "text-gray-900";
   const textSecondary = isDarkMode ? "text-gray-500" : "text-gray-600";
-  const hoverBg = isDarkMode ? "hover:bg-zinc-900/50" : "hover:bg-gray-100";
+  const hoverBg = isDarkMode ? "hover:bg-zinc-900/70" : "hover:bg-slate-50";
+  const panelShadow = isDarkMode ? "shadow-lg shadow-black/35" : "shadow-md shadow-slate-300/60";
 
 
   // ✅ [CHANGED] 왼쪽(서버별 최근) 은 /diagnostics/status 데이터를 그대로 사용
@@ -255,8 +279,10 @@ useEffect(() => {
       await props.onScanServer?.(serverName);
 
       // ✅ 즉시 1번 갱신 + 2초 뒤 한 번 더
-      await fetchStatus();
-      setTimeout(() => { fetchStatus().catch(() => {}); }, 2000);
+      await fetchStatus({ silent: true });
+      setTimeout(() => { fetchStatus({ silent: true }).catch(() => {}); }, 2000);
+    } catch (e: any) {
+      toast.error("진단 실행 실패", { description: e?.message ?? serverName });
     } finally {
       setBusyServerId(null);
     }
@@ -268,8 +294,10 @@ useEffect(() => {
       setBusyAll(true);
       await props.onScanAll?.();
 
-      await fetchStatus();
-      setTimeout(() => { fetchStatus().catch(() => {}); }, 2000);
+      await fetchStatus({ silent: true });
+      setTimeout(() => { fetchStatus({ silent: true }).catch(() => {}); }, 2000);
+    } catch (e: any) {
+      toast.error("전체 진단 실행 실패", { description: e?.message });
     } finally {
       setBusyAll(false);
     }
@@ -281,7 +309,7 @@ useEffect(() => {
     <div className={`h-screen ${bgColor} ${textPrimary} p-4 font-mono overflow-hidden flex flex-col`}>
       <div className="flex-1 flex flex-col gap-3 min-h-0">
         {/* Header */}
-        <div className={`border ${borderColor} ${cardBg} p-3 shrink-0`}>
+        <div className={`border ${borderColor} ${cardBg} ${panelShadow} p-3 shrink-0`}>
           <AppHeader
             isDarkMode={isDarkMode}
             onToggleDarkMode={() => setIsDarkMode(!isDarkMode)}
@@ -347,7 +375,7 @@ useEffect(() => {
 
 
             {/* Recent scan per server */}
-            <div className={`border ${borderColor} ${cardBg} p-3 flex flex-col flex-1 min-h-0`}>
+            <div className={`border ${borderColor} ${cardBg} ${panelShadow} p-3 flex flex-col flex-1 min-h-0`}>
               <div className={`text-xs ${textSecondary} mb-2 flex items-center gap-2 shrink-0`}>
                 <Terminal className="size-3" />
                 <span>최근 진단 이력 (서버별)</span>
@@ -356,7 +384,15 @@ useEffect(() => {
               <div className="flex-1 overflow-auto min-h-0">
                 <div className="space-y-2">
               {statusLoading && (
-                <div className={`text-[10px] ${textSecondary}`}>최근 상태 불러오는 중...</div>
+                <>
+                  {Array.from({ length: 6 }).map((_, i) => (
+                    <div key={i} className={`border ${borderColor} ${cardBg} p-2 rounded`}>
+                      <Skeleton className="h-3 w-24 mb-2" />
+                      <Skeleton className="h-2 w-32 mb-1" />
+                      <Skeleton className="h-2 w-20" />
+                    </div>
+                  ))}
+                </>
               )}
               {!statusLoading && statusError && (
                 <div className={`text-[10px] ${textSecondary}`}>상태 조회 실패: {statusError}</div>
@@ -448,7 +484,7 @@ useEffect(() => {
 
           {/* Right: History table */}
           <div className="col-span-8 flex flex-col gap-3 min-h-0">
-            <div className={`border ${borderColor} ${cardBg} flex flex-col min-h-0 h-full`}>
+            <div className={`border ${borderColor} ${cardBg} ${panelShadow} flex flex-col min-h-0 h-full`}>
               <div className={`p-3 border-b ${borderColor} shrink-0`}>
                 <div className="flex items-center justify-between mb-3">
                   <div className={`text-xs ${textSecondary} flex items-center gap-2`}>
@@ -515,7 +551,7 @@ useEffect(() => {
 
               <div className="flex-1 overflow-auto min-h-0">
                 <table className="w-full text-xs">
-                  <thead className={`sticky top-0 ${cardBg}`}>
+                  <thead className={`sticky top-0 ${isDarkMode ? "bg-zinc-900" : "bg-slate-100"}`}>
                     <tr className={`border-b ${borderColor} ${textSecondary}`}>
                       <th className="text-left py-2 px-3 font-normal">날짜</th>
                       <th className="text-left py-2 px-3 font-normal">시간</th>
@@ -535,7 +571,7 @@ useEffect(() => {
                         return (
                           <tr
                             key={h.historyId}
-                            className={`border-b ${isDarkMode ? "border-zinc-900" : "border-gray-200"} ${hoverBg} transition-colors cursor-pointer`}
+                            className={`border-b ${borderColor} ${hoverBg} transition-colors cursor-pointer`}
                             onClick={() => handleOpenHistory(h.historyId)}
                           >
                             <td className={`py-2 px-3 ${textSecondary}`}>{date}</td>
@@ -578,11 +614,15 @@ useEffect(() => {
                       })}
 
                       {historyLoading && (
-                        <tr>
-                          <td colSpan={7} className={`py-10 text-center ${textSecondary}`}>
-                            이력 불러오는 중...
-                          </td>
-                        </tr>
+                        <>
+                          {Array.from({ length: 5 }).map((_, i) => (
+                            <tr key={`skel-${i}`}>
+                              {Array.from({ length: 7 }).map((_, j) => (
+                                <td key={j} className="py-2 px-3"><Skeleton className="h-3 w-full" /></td>
+                              ))}
+                            </tr>
+                          ))}
+                        </>
                       )}
 
                       {!historyLoading && historyError && (

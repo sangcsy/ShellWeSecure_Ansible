@@ -1,5 +1,6 @@
 import { useNavigate } from "react-router-dom";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { ScanHomePage } from "./ScanHomePage";
 
 type ScanStatus = "완료" | "진행중" | "실패";
@@ -47,10 +48,15 @@ export default function ScanHomeContainer() {
 
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
+  const hasLoadedHomeRef = useRef(false);
 
-  const loadHome = useCallback(async () => {
-    setHistoryLoading(true);
-    setHistoryError(null);
+  const loadHome = useCallback(async (opts?: { foreground?: boolean; silent?: boolean }) => {
+    const foreground = !!opts?.foreground || !hasLoadedHomeRef.current;
+    const silent = !!opts?.silent;
+    if (foreground) {
+      setHistoryLoading(true);
+      setHistoryError(null);
+    }
 
     const res = await fetch("/api/v1/home", {
       method: "GET",
@@ -61,14 +67,18 @@ export default function ScanHomeContainer() {
 
     const data: ScanHistoryItem[] = await res.json();
     setHistories(data ?? []);
+    hasLoadedHomeRef.current = true;
+    if (!silent) setHistoryError(null);
+    if (foreground) setHistoryLoading(false);
   }, []);
 
   // ✅ 새로고침(첫 렌더) 시 이력 불러오기
   useEffect(() => {
-    loadHome().catch((e: any) => {
-      setHistoryError(e?.message ?? "홈 이력 조회 실패");
-      setHistories([]);
-    }).finally(() => {
+    loadHome({ foreground: true }).catch((e: any) => {
+      const msg = e?.message ?? "홈 이력 조회 실패";
+      if (!hasLoadedHomeRef.current) setHistories([]);
+      setHistoryError(msg);
+      toast.error("이력 조회 실패", { description: msg });
       setHistoryLoading(false);
     });
   }, [loadHome]);
@@ -84,7 +94,7 @@ export default function ScanHomeContainer() {
         clearInterval(id);
         return;
       }
-      loadHome().catch(() => {});
+      loadHome({ silent: true }).catch(() => {});
     }, 1500);
 
     return () => clearInterval(id);
@@ -125,7 +135,8 @@ export default function ScanHomeContainer() {
       }
 
       await runDiagnosis(server.name);
-      await loadHome();
+      toast.success(`진단 시작: ${server.name}`);
+      await loadHome({ silent: true });
     },
     [runDiagnosis, loadHome]
   );
@@ -143,7 +154,8 @@ export default function ScanHomeContainer() {
       throw new Error(`POST /api/v1/diagnostics/run/all 실패: ${res.status} ${text}`);
     }
 
-    await loadHome(); // 시작된 이력들 바로 보이게 1번만
+    toast.success("전체 서버 진단 시작");
+    await loadHome({ silent: true }); // 시작된 이력들 바로 보이게 1번만
   }, [loadHome]);
 
 

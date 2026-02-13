@@ -32,6 +32,8 @@ import {
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { SecurityChatbot } from "./SecurityChatbot";
+import { toast } from "sonner";
+import { Skeleton } from "./ui/skeleton";
 import { AppHeader } from "./Header";
 import { RemediationModal, type RemediationState } from "./RemediationModal";
 import ExcelJS from "exceljs";
@@ -53,6 +55,32 @@ interface Vulnerability {
   operationalMeaning: string;
   inspectionCode: string;
 }
+
+type DashboardStatsShape = {
+  history_id: string;
+  total: number;
+  critical: number;
+  vulnerable: number;
+  good: number;
+};
+
+type CategoryDistShape = {
+  category: string;
+  total: number;
+  vulnerable: number;
+  good: number;
+};
+
+type DashboardCacheEntry = {
+  vulnerabilities: Vulnerability[];
+  stats: DashboardStatsShape | null;
+  categoryDist: CategoryDistShape[];
+  historyServerName: string | null;
+  historyDisplayName: string | null;
+};
+
+// 페이지 재진입 시 깜빡임을 줄이기 위한 in-memory 캐시
+const dashboardCache = new Map<string, DashboardCacheEntry>();
 
 const mockVulnerabilities: Vulnerability[] = [
   {
@@ -307,8 +335,16 @@ const getAreaByUCode = (code: unknown): string => {
 };
 
 export function SecurityDashboard() {
+  const THEME_STORAGE_KEY = "ui_theme_mode";
   const navigate = useNavigate();
-  const [isDarkMode, setIsDarkMode] = useState(true);
+  const { historyId } = useParams<{ historyId: string }>();
+  const [isDarkMode, setIsDarkMode] = useState(() => {
+    if (typeof window === "undefined") return true;
+    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
+    if (saved === "light") return false;
+    if (saved === "dark") return true;
+    return true;
+  });
   const [selectedVuln, setSelectedVuln] = useState<Vulnerability | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
@@ -323,21 +359,11 @@ export function SecurityDashboard() {
   const [historyServerName, setHistoryServerName] = useState<string | null>(null);
   const [historyDisplayName, setHistoryDisplayName] = useState<string | null>(null);
   const [vulnerabilities, setVulnerabilities] = useState<Vulnerability[]>([]);
+  const [isLoading, setIsLoading] = useState<boolean>(!!historyId);
   const [isRemediationOpen, setIsRemediationOpen] = useState(false);
 
-  type DashboardStats = {
-    history_id: string;
-    total: number;
-    critical: number;
-    vulnerable: number;
-    good: number;
-  };
-  type CategoryDist = {
-    category: string;
-    total: number;
-    vulnerable: number;
-    good: number;
-  };
+  type DashboardStats = DashboardStatsShape;
+  type CategoryDist = CategoryDistShape;
 
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [categoryDist, setCategoryDist] = useState<CategoryDist[]>([]);
@@ -352,8 +378,6 @@ export function SecurityDashboard() {
   const [autoRecheckTriggered, setAutoRecheckTriggered] = useState(false);
   const [recheckRunning, setRecheckRunning] = useState(false);
   const [recheckError, setRecheckError] = useState<string | null>(null);
-  const { historyId } = useParams<{ historyId: string }>();
-
   const servers = [
     { id: "rocky9-server1", name: "rocky9-server1", ip: "192.168.1.101", os: "Rocky9" },
     { id: "rocky9-server2", name: "rocky9-server2", ip: "192.168.1.102", os: "Rocky9" },
@@ -378,6 +402,11 @@ export function SecurityDashboard() {
     return () => clearInterval(timer);
   }, []);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    window.localStorage.setItem(THEME_STORAGE_KEY, isDarkMode ? "dark" : "light");
+  }, [isDarkMode]);
+
   // 온라인 상태 감지
   useEffect(() => {
     const handleOnline = () => setIsOnline(true);
@@ -393,7 +422,29 @@ export function SecurityDashboard() {
   }, []);
 
   useEffect(() => {
-    if (!historyId) return;
+    if (!historyId) {
+      setIsLoading(false);
+      return;
+    }
+    const cached = dashboardCache.get(historyId);
+    const hasCache = !!cached;
+    if (cached) {
+      setVulnerabilities(cached.vulnerabilities);
+      setStats(cached.stats);
+      setCategoryDist(cached.categoryDist);
+      setHistoryServerName(cached.historyServerName);
+      setHistoryDisplayName(cached.historyDisplayName);
+      if (cached.historyServerName) setSelectedServer(cached.historyServerName);
+      setIsLoading(false);
+    } else {
+      setIsLoading(true);
+    }
+
+    let nextVulnerabilities = cached?.vulnerabilities ?? [];
+    let nextStats: DashboardStats | null = cached?.stats ?? null;
+    let nextCategoryDist = cached?.categoryDist ?? [];
+    let nextHistoryServerName = cached?.historyServerName ?? null;
+    let nextHistoryDisplayName = cached?.historyDisplayName ?? null;
 
     const fetchAll = async () => {
       try {
@@ -402,9 +453,11 @@ export function SecurityDashboard() {
         });
         if (!res.ok) throw new Error(`API ${res.status}`);
         const data: Vulnerability[] = await res.json();
-        setVulnerabilities(data ?? []);
-      } catch {
-        setVulnerabilities([]);
+        nextVulnerabilities = data ?? [];
+        setVulnerabilities(nextVulnerabilities);
+      } catch (e: any) {
+        if (!hasCache) setVulnerabilities([]);
+        toast.error("점검 결과 조회 실패", { description: e?.message ?? "알 수 없는 오류" });
       }
     };
 
@@ -415,9 +468,11 @@ export function SecurityDashboard() {
         });
         if (!res.ok) throw new Error(`API ${res.status}`);
         const data: DashboardStats = await res.json();
+        nextStats = data;
         setStats(data);
-      } catch {
-        setStats(null);
+      } catch (e: any) {
+        if (!hasCache) setStats(null);
+        toast.error("통계 조회 실패", { description: e?.message ?? "알 수 없는 오류" });
       }
     };
 
@@ -428,9 +483,11 @@ export function SecurityDashboard() {
         });
         if (!res.ok) throw new Error(`API ${res.status}`);
         const data: CategoryDist[] = await res.json();
-        setCategoryDist(data ?? []);
-      } catch {
-        setCategoryDist([]);
+        nextCategoryDist = data ?? [];
+        setCategoryDist(nextCategoryDist);
+      } catch (e: any) {
+        if (!hasCache) setCategoryDist([]);
+        toast.error("카테고리 조회 실패", { description: e?.message ?? "알 수 없는 오류" });
       }
     };
 
@@ -446,19 +503,31 @@ export function SecurityDashboard() {
           : null;
         const serverName = found?.serverName ?? null;
         const displayName = found?.displayName ?? serverName ?? null;
+        nextHistoryServerName = serverName;
+        nextHistoryDisplayName = displayName;
         setHistoryServerName(serverName);
         setHistoryDisplayName(displayName);
         if (serverName) setSelectedServer(serverName);
-      } catch {
-        setHistoryServerName(null);
-        setHistoryDisplayName(null);
+      } catch (e: any) {
+        if (!hasCache) {
+          setHistoryServerName(null);
+          setHistoryDisplayName(null);
+        }
+        toast.error("이력 컨텍스트 조회 실패", { description: e?.message ?? "알 수 없는 오류" });
       }
     };
 
-    fetchAll();
-    fetchStats();
-    fetchCategory();
-    fetchHistoryContext();
+    Promise.all([fetchAll(), fetchStats(), fetchCategory(), fetchHistoryContext()])
+      .then(() => {
+        dashboardCache.set(historyId, {
+          vulnerabilities: nextVulnerabilities,
+          stats: nextStats,
+          categoryDist: nextCategoryDist,
+          historyServerName: nextHistoryServerName,
+          historyDisplayName: nextHistoryDisplayName,
+        });
+      })
+      .finally(() => setIsLoading(false));
   }, [historyId]);
 
   // 필터링된 취약점 목록
@@ -479,6 +548,7 @@ export function SecurityDashboard() {
   const criticalCount = stats?.critical ?? sourceVulnerabilities.filter(v => v.severity === "critical").length;
   const vulnerableCount = stats?.vulnerable ?? sourceVulnerabilities.filter(v => v.status === "취약").length;
   const goodCount = stats?.good ?? sourceVulnerabilities.filter(v => v.status === "양호").length;
+  const showSkeleton = isLoading && sourceVulnerabilities.length === 0 && !stats && categoryDist.length === 0;
 
   // 카테고리 목록
   const categories = ["전체", ...Array.from(new Set(sourceVulnerabilities.map(v => v.category)))];
@@ -500,12 +570,13 @@ export function SecurityDashboard() {
         count: sourceVulnerabilities.filter(v => v.category === cat).length
       }));
 
-  const bgColor = isDarkMode ? "bg-black" : "bg-white";
-  const cardBg = isDarkMode ? "bg-zinc-950" : "bg-gray-50";
-  const borderColor = isDarkMode ? "border-zinc-800" : "border-gray-200";
+  const bgColor = isDarkMode ? "bg-black" : "bg-slate-100";
+  const cardBg = isDarkMode ? "bg-zinc-950/95" : "bg-white";
+  const borderColor = isDarkMode ? "border-zinc-700" : "border-slate-300";
   const textPrimary = isDarkMode ? "text-gray-300" : "text-gray-900";
   const textSecondary = isDarkMode ? "text-gray-500" : "text-gray-600";
-  const hoverBg = isDarkMode ? "hover:bg-zinc-900/50" : "hover:bg-gray-100";
+  const hoverBg = isDarkMode ? "hover:bg-zinc-900/70" : "hover:bg-slate-50";
+  const panelShadow = isDarkMode ? "shadow-lg shadow-black/35" : "shadow-md shadow-slate-300/60";
 
   const normalizeCode = (code: string) => normalizeUCode(code);
   const resolveServerName = () => currentServer?.id ?? historyServerName ?? selectedServer;
@@ -549,8 +620,10 @@ export function SecurityDashboard() {
       const detail: Vulnerability = await res.json();
       setSelectedVuln(detail);
     } catch (e: any) {
-      setDetailError(e?.message ?? "상세 조회 실패");
+      const msg = e?.message ?? "상세 조회 실패";
+      setDetailError(msg);
       setSelectedVuln(vuln);
+      toast.error("상세 조회 실패", { description: msg });
     } finally {
       setDetailLoading(false);
     }
@@ -674,6 +747,7 @@ export function SecurityDashboard() {
       setRecheckError(null);
       setAutoRecheckTriggered(false);
       setPostActionOpen(true);
+      toast.success("조치 실행이 완료되었습니다.");
     } catch (e: any) {
       const msg = e?.message ?? "조치 실행 실패";
       targets.forEach((norm) => {
@@ -686,6 +760,7 @@ export function SecurityDashboard() {
       setRecheckError(msg);
       setAutoRecheckTriggered(false);
       setPostActionOpen(true);
+      toast.error("조치 실행 실패", { description: msg });
     } finally {
       setBulkRunning(false);
     }
@@ -695,10 +770,12 @@ export function SecurityDashboard() {
     const serverName = resolveServerName();
     if (!serverName) {
       setRecheckError("재점검 대상 서버를 찾을 수 없습니다.");
+      toast.error("재점검 대상 서버를 찾을 수 없습니다.");
       return;
     }
     if (postActionRecheckCodes.length === 0) {
       setRecheckError("재점검 대상 항목이 없습니다.");
+      toast.error("재점검 대상 항목이 없습니다.");
       return;
     }
 
@@ -731,6 +808,7 @@ export function SecurityDashboard() {
         const raw = String(stData?.status ?? "").trim().toUpperCase();
         if (raw === "SUCCESS" || raw === "완료".toUpperCase()) {
           setPostActionOpen(false);
+          toast.success("재점검이 완료되었습니다.");
           navigate(`/dashboard/report/${encodeURIComponent(newHistoryId)}`);
           return;
         }
@@ -741,7 +819,9 @@ export function SecurityDashboard() {
 
       throw new Error("재점검 상태 확인 시간 초과");
     } catch (e: any) {
-      setRecheckError(e?.message ?? "재점검 실행 실패");
+      const msg = e?.message ?? "재점검 실행 실패";
+      setRecheckError(msg);
+      toast.error("재점검 실행 실패", { description: msg });
     } finally {
       setRecheckRunning(false);
     }
@@ -1060,7 +1140,7 @@ console.log("Host:", host, "OS:", osType, "Version:", osVersion);
     <div className={`h-screen ${bgColor} ${textPrimary} p-4 font-mono overflow-hidden flex flex-col`}>
       <div className="flex-1 flex flex-col gap-3 min-h-0">
         {/* Header */}
-        <div className={`border ${borderColor} ${cardBg} p-3 shrink-0`}>
+        <div className={`border ${borderColor} ${cardBg} ${panelShadow} p-3 shrink-0`}>
           <AppHeader
             isDarkMode={isDarkMode}
             onToggleDarkMode={() => setIsDarkMode(!isDarkMode)}
@@ -1076,38 +1156,43 @@ console.log("Host:", host, "OS:", osType, "Version:", osVersion);
           <div className="col-span-4 flex flex-col gap-3 min-h-0">
             {/* Stats Grid */}
             <div className="grid grid-cols-2 gap-2 shrink-0">
-              <div className={`border ${borderColor} ${cardBg} p-3`}>
+              <div className={`border ${borderColor} ${cardBg} ${panelShadow} p-3`}>
                 <div className={`text-xs ${textSecondary} mb-1`}>// 전체</div>
-                <div className={`text-2xl ${textPrimary}`}>{totalVulnerabilities}</div>
+                <div className={`text-2xl ${textPrimary}`}>{showSkeleton ? <Skeleton className="h-8 w-16" /> : totalVulnerabilities}</div>
                 <div className={`text-xs ${textSecondary}`}>검사 항목</div>
               </div>
 
-              <div className={`border border-orange-900/50 ${cardBg} p-3`}>
+              <div className={`border border-orange-800/70 ${cardBg} ${panelShadow} p-3 border-l-4 border-l-orange-500`}>
                 <div className="text-xs text-orange-500 mb-1">// 긴급</div>
-                <div className="text-2xl text-orange-500">{criticalCount}</div>
+                <div className="text-2xl text-orange-500">{showSkeleton ? <Skeleton className="h-8 w-16" /> : criticalCount}</div>
                 <div className="text-xs text-orange-400/60">즉시 조치</div>
               </div>
 
-              <div className={`border ${borderColor} ${cardBg} p-3`}>
+              <div className={`border ${borderColor} ${cardBg} ${panelShadow} p-3 border-l-4 border-l-red-500`}>
                 <div className={`text-xs ${textSecondary} mb-1`}>// 취약</div>
-                <div className="text-2xl text-red-500">{vulnerableCount}</div>
+                <div className="text-2xl text-red-500">{showSkeleton ? <Skeleton className="h-8 w-16" /> : vulnerableCount}</div>
                 <div className={`text-xs ${textSecondary}`}>보안 위험</div>
               </div>
 
-              <div className={`border ${borderColor} ${cardBg} p-3`}>
+              <div className={`border ${borderColor} ${cardBg} ${panelShadow} p-3 border-l-4 border-l-green-500`}>
                 <div className={`text-xs ${textSecondary} mb-1`}>// 양호</div>
-                <div className="text-2xl text-green-500">{goodCount}</div>
+                <div className="text-2xl text-green-500">{showSkeleton ? <Skeleton className="h-8 w-16" /> : goodCount}</div>
                 <div className={`text-xs ${textSecondary}`}>정상</div>
               </div>
             </div>
 
             {/* Status Distribution Chart */}
-            <div className={`border ${borderColor} ${cardBg} p-3 flex flex-col h-[240px]`}>
+            <div className={`border ${borderColor} ${cardBg} ${panelShadow} p-3 flex flex-col h-[240px]`}>
               <div className={`text-xs ${textSecondary} mb-2 flex items-center gap-2 shrink-0`}>
                 <Database className="size-3" />
                 <span>상태별 분포</span>
               </div>
               <div className="flex-1 min-h-0">
+                {showSkeleton ? (
+                  <div className="h-full flex items-center justify-center">
+                    <Skeleton className="h-40 w-40 rounded-full" />
+                  </div>
+                ) : (
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
                     <Pie
@@ -1137,16 +1222,25 @@ console.log("Host:", host, "OS:", osType, "Version:", osVersion);
                     />
                   </PieChart>
                 </ResponsiveContainer>
+                )}
               </div>
             </div>
 
             {/* Category Distribution Chart */}
-            <div className={`border ${borderColor} ${cardBg} p-3 flex flex-col flex-1 min-h-0`}>
+            <div className={`border ${borderColor} ${cardBg} ${panelShadow} p-3 flex flex-col flex-1 min-h-0`}>
               <div className={`text-xs ${textSecondary} mb-2 flex items-center gap-2 shrink-0`}>
                 <Activity className="size-3" />
                 <span>카테고리별 분포</span>
               </div>
               <div className="flex-1 min-h-0">
+                {showSkeleton ? (
+                  <div className="h-full space-y-2">
+                    <Skeleton className="h-4 w-full" />
+                    <Skeleton className="h-4 w-5/6" />
+                    <Skeleton className="h-4 w-3/4" />
+                    <Skeleton className="h-4 w-2/3" />
+                  </div>
+                ) : (
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={categoryData}>
                     <CartesianGrid strokeDasharray="3 3" stroke={isDarkMode ? "#27272a" : "#e5e7eb"} />
@@ -1168,6 +1262,7 @@ console.log("Host:", host, "OS:", osType, "Version:", osVersion);
                     <Bar dataKey="count" fill="#f97316" />
                   </BarChart>
                 </ResponsiveContainer>
+                )}
               </div>
             </div>
           </div>
@@ -1175,7 +1270,7 @@ console.log("Host:", host, "OS:", osType, "Version:", osVersion);
           {/* Right Column - Table and Chatbot */}
           <div className="col-span-8 flex flex-col gap-3 min-h-0">
             {/* Table */}
-            <div className={`border ${borderColor} ${cardBg} flex flex-col h-[60%]`}>
+            <div className={`border ${borderColor} ${cardBg} ${panelShadow} flex flex-col h-[60%]`}>
               <div className={`p-3 border-b ${borderColor} shrink-0`}>
                 <div className="flex items-center justify-between mb-3">
                   <div className={`text-xs ${textSecondary} flex items-center gap-2`}>
@@ -1271,7 +1366,7 @@ console.log("Host:", host, "OS:", osType, "Version:", osVersion);
 
               <div className="flex-1 overflow-auto min-h-0">
                 <table className="w-full text-xs">
-                  <thead className={`sticky top-0 ${cardBg}`}>
+                  <thead className={`sticky top-0 ${isDarkMode ? "bg-zinc-900" : "bg-slate-100"}`}>
                     <tr className={`border-b ${borderColor} ${textSecondary}`}>
                       <th className="text-left py-2 px-3 font-normal">코드</th>
                       <th className="text-left py-2 px-3 font-normal">검사항목</th>
@@ -1283,7 +1378,16 @@ console.log("Host:", host, "OS:", osType, "Version:", osVersion);
                     </tr>
                   </thead>
                   <tbody>
-                    {filteredVulnerabilities.map((vuln) => (
+                    {showSkeleton && Array.from({ length: 8 }).map((_, i) => (
+                      <tr key={`sk-${i}`} className={`border-b ${borderColor}`}>
+                        {Array.from({ length: 7 }).map((__, j) => (
+                          <td key={`sk-${i}-${j}`} className="py-3 px-4">
+                            <Skeleton className="h-4 w-full" />
+                          </td>
+                        ))}
+                      </tr>
+                    ))}
+                    {!showSkeleton && filteredVulnerabilities.map((vuln) => (
                       <tr
                         key={vuln.id}
                         className={`border-b ${isDarkMode ? "border-zinc-900" : "border-gray-200"} ${hoverBg} transition-colors`}

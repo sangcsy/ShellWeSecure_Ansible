@@ -37,13 +37,14 @@ export function AppHeader({
     };
   }, []);
 
-  const cardBg = isDarkMode ? "bg-zinc-950" : "bg-gray-50";
-  const borderColor = isDarkMode ? "border-zinc-800" : "border-gray-200";
+  const cardBg = isDarkMode ? "bg-zinc-950/95" : "bg-white";
+  const borderColor = isDarkMode ? "border-zinc-700" : "border-slate-300";
   const textPrimary = isDarkMode ? "text-gray-300" : "text-gray-900";
-  const hoverBg = isDarkMode ? "hover:bg-zinc-900/50" : "hover:bg-gray-100";
+  const hoverBg = isDarkMode ? "hover:bg-zinc-900/70" : "hover:bg-slate-50";
+  const panelShadow = isDarkMode ? "shadow-lg shadow-black/35" : "shadow-md shadow-slate-300/60";
 
   return (
-    <div className={`border ${borderColor} ${cardBg} p-3 shrink-0`}>
+    <div className={`border ${borderColor} ${cardBg} ${panelShadow} p-3 shrink-0`}>
       <div className="flex items-center justify-between mb-2">
         <Link to="/" className="flex items-center gap-3">
           <Shield className="size-5 text-orange-500" />
