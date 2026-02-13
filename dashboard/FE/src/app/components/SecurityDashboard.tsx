@@ -1,4 +1,4 @@
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { useState, useEffect } from "react";
 import {
   Shield,
@@ -21,6 +21,14 @@ import {
 } from "lucide-react";
 import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "./ui/dialog";
+import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "./ui/alert-dialog";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { SecurityChatbot } from "./SecurityChatbot";
@@ -299,6 +307,7 @@ const getAreaByUCode = (code: unknown): string => {
 };
 
 export function SecurityDashboard() {
+  const navigate = useNavigate();
   const [isDarkMode, setIsDarkMode] = useState(true);
   const [selectedVuln, setSelectedVuln] = useState<Vulnerability | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -334,6 +343,14 @@ export function SecurityDashboard() {
   const [remStateByCode, setRemStateByCode] = useState<Record<string, RemediationState>>({});
   const [remErrorByCode, setRemErrorByCode] = useState<Record<string, string | undefined>>({});
   const [bulkRunning, setBulkRunning] = useState(false);
+  const [postActionOpen, setPostActionOpen] = useState(false);
+  const [postActionDoneCodes, setPostActionDoneCodes] = useState<string[]>([]);
+  const [postActionFailedCodes, setPostActionFailedCodes] = useState<string[]>([]);
+  const [postActionRecheckCodes, setPostActionRecheckCodes] = useState<string[]>([]);
+  const [autoRecheckEnabled, setAutoRecheckEnabled] = useState(true);
+  const [autoRecheckTriggered, setAutoRecheckTriggered] = useState(false);
+  const [recheckRunning, setRecheckRunning] = useState(false);
+  const [recheckError, setRecheckError] = useState<string | null>(null);
   const { historyId } = useParams<{ historyId: string }>();
 
   const servers = [
@@ -548,6 +565,7 @@ export function SecurityDashboard() {
     }
     const targets = Array.from(normToRaw.keys());
     const pending = new Set(targets);
+    const outcomeByCode: Record<string, "success" | "failed"> = {};
 
     const applyState = (norm: string, state: RemediationState, error?: string) => {
       const raws = normToRaw.get(norm) ?? [norm];
@@ -617,8 +635,10 @@ export function SecurityDashboard() {
 
           if (isActionSuccess(actionStatus)) {
             applyState(norm, "success");
+            outcomeByCode[norm] = "success";
           } else {
             applyState(norm, "failed", item?.CURRENT_STATE ?? `조치 상태: ${actionStatus}`);
+            outcomeByCode[norm] = "failed";
           }
           pending.delete(norm);
         }
@@ -626,22 +646,115 @@ export function SecurityDashboard() {
         if (pending.size === 0) break;
 
         if (topStatus === "FAIL" || topStatus === "FAILED" || topStatus === "SUCCESS") {
-          pending.forEach((norm) => applyState(norm, "failed", `최종 상태(${topStatus})에서 결과 미수신`));
+          pending.forEach((norm) => {
+            applyState(norm, "failed", `최종 상태(${topStatus})에서 결과 미수신`);
+            outcomeByCode[norm] = "failed";
+          });
           pending.clear();
           break;
         }
       }
 
       if (pending.size > 0) {
-        pending.forEach((norm) => applyState(norm, "failed", "조치 결과 확인 시간 초과"));
+        pending.forEach((norm) => {
+          applyState(norm, "failed", "조치 결과 확인 시간 초과");
+          outcomeByCode[norm] = "failed";
+        });
       }
+
+      const doneCodes = targets.filter((c) => outcomeByCode[c] === "success");
+      const failedCodes = targets.filter((c) => outcomeByCode[c] === "failed");
+      setPostActionDoneCodes(doneCodes);
+      setPostActionFailedCodes(failedCodes);
+      setPostActionRecheckCodes(targets);
+      setRecheckError(null);
+      setAutoRecheckTriggered(false);
+      setPostActionOpen(true);
     } catch (e: any) {
       const msg = e?.message ?? "조치 실행 실패";
-      targets.forEach((norm) => applyState(norm, "failed", msg));
+      targets.forEach((norm) => {
+        applyState(norm, "failed", msg);
+        outcomeByCode[norm] = "failed";
+      });
+      setPostActionDoneCodes([]);
+      setPostActionFailedCodes(targets);
+      setPostActionRecheckCodes(targets);
+      setRecheckError(msg);
+      setAutoRecheckTriggered(false);
+      setPostActionOpen(true);
     } finally {
       setBulkRunning(false);
     }
   };
+
+  const handleRunRecheck = async () => {
+    const serverName = resolveServerName();
+    if (!serverName) {
+      setRecheckError("재점검 대상 서버를 찾을 수 없습니다.");
+      return;
+    }
+    if (postActionRecheckCodes.length === 0) {
+      setRecheckError("재점검 대상 항목이 없습니다.");
+      return;
+    }
+
+    setRecheckRunning(true);
+    setRecheckError(null);
+    try {
+      const runUrl = `/api/v1/diagnostics/run?server_name=${encodeURIComponent(serverName)}`;
+      const targetCodes = postActionRecheckCodes;
+      const runRes = await fetch(runUrl, {
+        method: "POST",
+        headers: { accept: "application/json", "Content-Type": "application/json" },
+        body: JSON.stringify({ target_codes: targetCodes }),
+      });
+      if (!runRes.ok) {
+        const text = await runRes.text().catch(() => "");
+        throw new Error(`POST ${runUrl} 실패: ${runRes.status} ${text}`);
+      }
+
+      const runData = await runRes.json();
+      const newHistoryId: string | undefined = runData?.historyId;
+      if (!newHistoryId) throw new Error("재점검 historyId 누락");
+
+      for (let i = 0; i < 180; i++) {
+        await new Promise((r) => setTimeout(r, 1000));
+        const stRes = await fetch(`/api/v1/scan/status/${newHistoryId}`, {
+          headers: { accept: "application/json" },
+        });
+        if (!stRes.ok) continue;
+        const stData = await stRes.json();
+        const raw = String(stData?.status ?? "").trim().toUpperCase();
+        if (raw === "SUCCESS" || raw === "완료".toUpperCase()) {
+          setPostActionOpen(false);
+          navigate(`/dashboard/report/${encodeURIComponent(newHistoryId)}`);
+          return;
+        }
+        if (raw === "FAIL" || raw === "FAILED" || raw === "실패".toUpperCase()) {
+          throw new Error("재점검 실행은 완료됐지만 실패 상태입니다.");
+        }
+      }
+
+      throw new Error("재점검 상태 확인 시간 초과");
+    } catch (e: any) {
+      setRecheckError(e?.message ?? "재점검 실행 실패");
+    } finally {
+      setRecheckRunning(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!postActionOpen || !autoRecheckEnabled || autoRecheckTriggered || recheckRunning) return;
+    if (postActionRecheckCodes.length === 0) return;
+    setAutoRecheckTriggered(true);
+    handleRunRecheck();
+  }, [
+    postActionOpen,
+    autoRecheckEnabled,
+    autoRecheckTriggered,
+    recheckRunning,
+    postActionRecheckCodes,
+  ]);
 
   const handleOpenDetailFromRemediation = async (code: string) => {
     const found = sourceVulnerabilities.find((v) => normalizeCode(v.code) === normalizeCode(code));
@@ -1332,6 +1445,74 @@ console.log("Host:", host, "OS:", osType, "Version:", osVersion);
         onRemediateSelected={handleRemediateSelected}
         onOpenDetail={handleOpenDetailFromRemediation}
       />
+
+      <AlertDialog
+        open={postActionOpen}
+        onOpenChange={(open) => {
+          if (!open) setAutoRecheckTriggered(false);
+          setPostActionOpen(open);
+        }}
+      >
+        <AlertDialogContent className={isDarkMode ? "bg-zinc-950 border-zinc-800 text-gray-200" : ""}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>조치가 완료되었습니다.</AlertDialogTitle>
+            <AlertDialogDescription>
+              선택한 조치 항목만 재점검해서 현재 상태(취약 → 양호)를 확인하세요.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+
+          <div className="text-xs space-y-2">
+            <div className="flex items-center justify-between rounded border border-white/10 p-2">
+              <div>조치 후 자동 재점검</div>
+              <button
+                type="button"
+                className={`px-2 py-1 rounded border ${autoRecheckEnabled ? "text-green-500 border-green-500/40" : "text-gray-400 border-gray-500/40"}`}
+                onClick={() => setAutoRecheckEnabled((v) => !v)}
+                disabled={recheckRunning}
+              >
+                {autoRecheckEnabled ? "ON" : "OFF"}
+              </button>
+            </div>
+            <div>
+              <span className="text-cyan-400">재점검 대상 {postActionRecheckCodes.length}개</span>
+              {postActionRecheckCodes.length > 0 ? (
+                <div className="mt-1 break-all">{postActionRecheckCodes.join(", ")}</div>
+              ) : null}
+            </div>
+            <div>
+              <span className="text-green-500">완료 항목 {postActionDoneCodes.length}개</span>
+              {postActionDoneCodes.length > 0 ? (
+                <div className="mt-1 break-all">{postActionDoneCodes.join(", ")}</div>
+              ) : null}
+            </div>
+            <div>
+              <span className="text-red-500">실패 항목 {postActionFailedCodes.length}개</span>
+              {postActionFailedCodes.length > 0 ? (
+                <div className="mt-1 break-all">{postActionFailedCodes.join(", ")}</div>
+              ) : null}
+            </div>
+            {recheckError ? <div className="text-red-500">{recheckError}</div> : null}
+          </div>
+
+          <AlertDialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setAutoRecheckTriggered(false);
+                setPostActionOpen(false);
+              }}
+              disabled={recheckRunning}
+            >
+              나중에
+            </Button>
+            <Button type="button" onClick={handleRunRecheck} disabled={recheckRunning}>
+              {recheckRunning ? <Loader2 className="size-4 animate-spin" /> : null}
+              {recheckRunning ? "재점검 실행 중..." : "지금 재점검"}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

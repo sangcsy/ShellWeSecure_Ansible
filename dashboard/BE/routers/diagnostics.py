@@ -22,6 +22,7 @@ action_repo = ActionRepository()
 
 class ScanRunRequest(BaseModel):
     server_name: Optional[str] = Field(default=None, alias="serverName")
+    target_codes: Optional[List[str]] = Field(default=None, alias="targetCodes")
 
     class Config:
         populate_by_name = True
@@ -51,7 +52,8 @@ def run_one_scan(
             detail=f"서버 '{resolved_server_name}'을(를) 찾을 수 없습니다.\n대상 서버: {servers}"
         )
 
-    history_id = run_scan(resolved_server_name)
+    requested_codes = [c for c in (req.target_codes if req and req.target_codes else []) if c]
+    history_id = run_scan(resolved_server_name, requested_codes or None)
 
     return {
         "status": "started",

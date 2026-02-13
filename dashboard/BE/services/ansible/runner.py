@@ -3,7 +3,7 @@ import sys
 import subprocess
 import yaml
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 from dotenv import load_dotenv
 
 CURRENT_FILE_PATH = Path(__file__).resolve()
@@ -56,13 +56,15 @@ def __run_cmd(command: List[str], history_id: str, job_type: JobType, result_pat
 # --------------------------------------------------
 # 특정 서버에 대해 점검 실행
 # --------------------------------------------------
-def run_scan(server_name: str) -> str:
+def run_scan(server_name: str, target_codes: Optional[List[str]] = None) -> str:
     history_id = history_repo.generate_history_id()
     history_repo.create_record(history_id, server_name, job_type=JobType.SCAN)
 
     api_url = f"http://localhost:8000/api/v1/scan/check_result/{history_id}"
 
     extra_vars = f"history_id={history_id} api_url={api_url} job_type=SCAN"
+    if target_codes:
+        extra_vars += f" target_codes={','.join(target_codes)}"
 
     command = [
         "ansible-playbook", str(settings.PLAYBOOK_PATH / "simple_check.yml"),
