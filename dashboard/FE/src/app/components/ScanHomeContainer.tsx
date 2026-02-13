@@ -13,8 +13,9 @@ type Server = {
 
 type ScanHistoryItem = {
   historyId: string;
-  serverId: string;
+  serverId?: string;        // ✅ home API에는 없음
   serverName: string;
+  jobType?: string;         // ✅ home API에 있음(SCAN)
   startedAt: string;
   durationSec?: number;
   status: ScanStatus;
@@ -25,21 +26,25 @@ type ScanHistoryItem = {
   };
 };
 
+
 const SERVERS: Server[] = [
-  { id: "server-01", name: "Rocky9-01", ip: "192.168.1.101", os: "Rocky9" },
-  { id: "server-02", name: "Rocky9-02", ip: "192.168.1.102", os: "Rocky9" },
-  { id: "server-03", name: "Rocky10-01", ip: "192.168.1.201", os: "Rocky10" },
-  { id: "server-04", name: "Rocky10-02", ip: "192.168.1.202", os: "Rocky10" },
-  { id: "server-05", name: "Ubuntu24-01", ip: "192.168.1.301", os: "Ubuntu24" },
-  { id: "server-06", name: "Ubuntu24-02", ip: "192.168.1.302", os: "Ubuntu24" },
+  { id: "rocky9-server1",  name: "rocky9-server1",  ip: "192.168.1.101", os: "Rocky9" },
+  { id: "rocky9-server2",  name: "rocky9-server2",  ip: "192.168.1.102", os: "Rocky9" },
+  { id: "rocky10-server1", name: "rocky10-server1", ip: "192.168.1.201", os: "Rocky10" },
+  { id: "rocky10-server2", name: "rocky10-server2", ip: "192.168.1.202", os: "Rocky10" },
+  { id: "ubuntu24-server1",name: "ubuntu24-server1",ip: "192.168.1.301", os: "Ubuntu24" },
+  { id: "ubuntu24-server2",name: "ubuntu24-server2",ip: "192.168.1.302", os: "Ubuntu24" },
 ];
 
+
 export default function ScanHomeContainer() {
+  const [polling, setPolling] = useState(false);
   const [histories, setHistories] = useState<ScanHistoryItem[]>([]);
   const navigate = useNavigate();
   const onOpenHistory = useCallback((historyId: string) => {
-    navigate(`/dashboard/report/${historyId}`);
-    }, [navigate]);
+    navigate(`/dashboard/report/${encodeURIComponent(historyId)}`);
+  }, [navigate]);
+
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState<string | null>(null);
 
@@ -58,6 +63,7 @@ export default function ScanHomeContainer() {
     setHistories(data ?? []);
   }, []);
 
+  // ✅ 새로고침(첫 렌더) 시 이력 불러오기
   useEffect(() => {
     loadHome().catch((e: any) => {
       setHistoryError(e?.message ?? "홈 이력 조회 실패");
@@ -67,53 +73,81 @@ export default function ScanHomeContainer() {
     });
   }, [loadHome]);
 
+
+  useEffect(() => {
+    const hasRunning = histories.some(h => h.status === "진행중");
+    if (!hasRunning) return;
+
+    const startedAt = Date.now();
+    const id = setInterval(() => {
+      if (Date.now() - startedAt > 60_000) { // 60초
+        clearInterval(id);
+        return;
+      }
+      loadHome().catch(() => {});
+    }, 1500);
+
+    return () => clearInterval(id);
+  }, [histories, loadHome]);
+
+
+
   const runDiagnosis = useCallback(async (serverName: string) => {
-    const res = await fetch("/api/v1/diagnostics/run", {
+    const url = `/api/v1/diagnostics/run?server_name=${encodeURIComponent(serverName)}`;
+
+    const res = await fetch(url, {
       method: "POST",
       headers: {
         accept: "application/json",
-        "Content-Type": "application/json",
+        // ✅ 바디 없으니까 Content-Type도 굳이 필요 없음
       },
-      body: JSON.stringify({ serverName }),
+      // ✅ body 없음
     });
 
     if (!res.ok) {
-      const text = await res.text();
-      throw new Error(`POST /api/v1/diagnostics/run 실패: ${res.status} ${text}`);
+      const text = await res.text().catch(() => "");
+      throw new Error(`POST ${url} 실패: ${res.status} ${text}`);
     }
 
-    return res.json();
+    return res.json() as Promise<{ status: string; historyId: string; serverName: string }>;
   }, []);
 
+
   const onScanServer = useCallback(
-    async (serverId: string) => {
-      const server = SERVERS.find((s) => s.id === serverId);
-      if (!server) throw new Error("서버를 찾을 수 없습니다.");
+    async (serverIdOrName: string) => {
+      const server =
+        SERVERS.find((s) => s.id === serverIdOrName) ||   // 기존 server-01
+        SERVERS.find((s) => s.name === serverIdOrName) || // rocky9-server1 같은 name
+        SERVERS.find((s) => s.id === `server-${serverIdOrName}`); // 혹시 변형 대비(선택)
+
+      if (!server) {
+        throw new Error(`서버를 찾을 수 없습니다: ${serverIdOrName}`);
+      }
 
       await runDiagnosis(server.name);
-      await loadHome(); // 실행 후 홈 이력 갱신
+      await loadHome();
     },
     [runDiagnosis, loadHome]
   );
 
 
+
   const onScanAll = useCallback(async () => {
-  const res = await fetch("/api/v1/diagnostics/run/all", {
-    method: "POST",
-    headers: { accept: "application/json" },
-  });
+    const res = await fetch("/api/v1/diagnostics/run/all", {
+      method: "POST",
+      headers: { accept: "application/json" },
+    });
 
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(`POST /api/v1/diagnostics/run/all 실패: ${res.status} ${text}`);
-  }
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new Error(`POST /api/v1/diagnostics/run/all 실패: ${res.status} ${text}`);
+    }
 
-  // 필요하면 응답 로그 확인
-  // const data = await res.json();
-  // console.log(data);
+    await loadHome(); // 시작된 이력들 바로 보이게 1번만
+  }, [loadHome]);
 
-  await loadHome(); // 실행 후 홈 이력 갱신
-}, [loadHome]);
+
+
 
 
 

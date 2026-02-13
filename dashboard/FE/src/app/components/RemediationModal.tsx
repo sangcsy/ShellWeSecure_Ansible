@@ -1,0 +1,377 @@
+// components/modals/RemediationModal.tsx
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./ui/dialog";
+import { Button } from "./ui/button";
+import { Eye, Loader2 } from "lucide-react";
+import { useEffect, useMemo, useState, useCallback } from "react";
+import { Checkbox } from "./ui/checkbox";
+
+
+export type RemediationState = "idle" | "running" | "success" | "failed";
+
+type Severity = "critical" | "high" | "medium" | "low";
+type Status = "양호" | "취약" | "수동 확인 필요" | "점검 불가";
+
+type Vulnerability = {
+  id: string;
+  code: string;
+  title: string;
+  severity: Severity;
+  category: string;
+  status: Status;
+  discoveredDate: string; // "YYYY-MM-DD" or ISO
+  description: string;
+  currentState: string;
+  recommendedState: string;
+  operationalMeaning: string;
+  inspectionCode: string;
+};
+
+type Props = {
+  open: boolean;
+  onOpenChange: (v: boolean) => void;
+  isDarkMode: boolean;
+
+  items: Vulnerability[];
+  stateByCode: Record<string, RemediationState>;
+  errorByCode: Record<string, string | undefined>;
+  bulkRunning: boolean;
+
+  onRemediateAll: () => void;
+  onRemediateOne: (code: string) => void;
+  onOpenDetail: (code: string) => void;
+};
+
+function severityUi(sev: Severity) {
+  switch (sev) {
+    case "critical":
+      return { label: "치명", dot: "text-red-500" };
+    case "high":
+      return { label: "높음", dot: "text-orange-500" };
+    case "medium":
+      return { label: "중간", dot: "text-yellow-400" };
+    case "low":
+      return { label: "낮음", dot: "text-gray-400" };
+  }
+}
+
+function statusUi(st: Status) {
+  switch (st) {
+    case "취약":
+      return { text: "[취약]", cls: "text-red-500" };
+    case "양호":
+      return { text: "[양호]", cls: "text-green-500" };
+    case "수동 확인 필요":
+      return { text: "[수동]", cls: "text-yellow-400" };
+    case "점검 불가":
+      return { text: "[불가]", cls: "text-gray-400" };
+  }
+}
+
+function runStateUi(s: RemediationState) {
+  switch (s) {
+    case "idle":
+      return { label: "대기", cls: "text-gray-400" };
+    case "running":
+      return { label: "진행중", cls: "text-yellow-400" };
+    case "success":
+      return { label: "성공", cls: "text-green-500" };
+    case "failed":
+      return { label: "실패", cls: "text-red-500" };
+  }
+}
+
+function fmtDate(d: string) {
+  if (!d) return "-";
+  // ISO도 들어올 수 있으니 앞 10자리만
+  const s = d.includes("T") ? d.split("T")[0] : d;
+  return s;
+}
+
+export function RemediationModal({
+  open,
+  onOpenChange,
+  isDarkMode,
+  items,
+  stateByCode,
+  errorByCode,
+  bulkRunning,
+  onRemediateAll,
+  onRemediateOne,
+  onOpenDetail,
+}: Props) {
+  // 스샷 느낌: 진한 다크 + 얇은 라인
+  const modalBg = isDarkMode ? "bg-[#0b0b0c]" : "bg-white";
+  const cardBg = isDarkMode ? "bg-[#0f0f10]" : "bg-white";
+  const border = isDarkMode ? "border-white/10" : "border-gray-200";
+  const text = isDarkMode ? "text-gray-200" : "text-gray-900";
+  const sub = isDarkMode ? "text-gray-500" : "text-gray-600";
+  const hover = isDarkMode ? "hover:bg-white/5" : "hover:bg-gray-50";
+
+    // ✅ 체크 상태
+  const [selected, setSelected] = useState<Record<string, boolean>>({});
+  const [selectRunning, setSelectRunning] = useState(false);
+
+  // 모달 열릴 때/목록 바뀔 때 선택 초기화
+  useEffect(() => {
+    if (!open) return;
+    const next: Record<string, boolean> = {};
+    for (const v of items) next[v.code] = false;
+    setSelected(next);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [open]);
+
+
+  const selectedCodes = useMemo(
+    () => Object.entries(selected).filter(([, v]) => v).map(([k]) => k),
+    [selected]
+  );
+
+  const allChecked = useMemo(() => {
+    if (items.length === 0) return false;
+    return items.every((v) => selected[v.code]);
+  }, [items, selected]);
+
+  const someChecked = useMemo(() => {
+    return selectedCodes.length > 0 && !allChecked;
+  }, [selectedCodes, allChecked]);
+
+  const toggleAll = useCallback(() => {
+    const next: Record<string, boolean> = {};
+    const willCheck = !allChecked;
+    for (const v of items) next[v.code] = willCheck;
+    setSelected(next);
+  }, [items, allChecked]);
+
+  const toggleOne = useCallback((code: string) => {
+    setSelected((prev) => ({ ...prev, [code]: !prev[code] }));
+  }, []);
+
+  // ✅ 선택된 것만 조치(순차 실행)
+  const remediateSelected = useCallback(async () => {
+    if (selectedCodes.length === 0) return;
+
+    try {
+      setSelectRunning(true);
+      for (const code of selectedCodes) {
+        const st = stateByCode[code] ?? "idle";
+        if (st === "running") continue;
+        await Promise.resolve(onRemediateOne(code));
+      }
+    } finally {
+      setSelectRunning(false);
+    }
+  }, [selectedCodes, stateByCode, onRemediateOne]);
+
+  const headerDisabled = bulkRunning || selectRunning;
+  const actionDisabled = headerDisabled || selectedCodes.length === 0;
+
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      {/* ✅ padding/여백 줄이고, 스샷처럼 “박스 하나”로 보이게 */}
+      <DialogContent
+        className={[
+            "w-[95vw] max-w-[95vw] sm:max-w-[95vw] md:max-w-[95vw] lg:max-w-[95vw] xl:max-w-[95vw]",
+            "p-0 font-mono",
+            modalBg,
+            "border",
+            border,
+            "shadow-2xl",
+        ].join(" ")}
+        >
+
+        <DialogHeader className={`px-4 py-3 border-b ${border}`}>
+          <div className="flex items-center justify-between gap-3">
+            <DialogTitle className={`text-sm ${text}`}>조치하기</DialogTitle>
+
+            <div className="flex items-center gap-2">
+            <Button
+                onClick={toggleAll}
+                disabled={headerDisabled || items.length === 0}
+                className={[
+                    "h-8 px-3 text-xs rounded border transition-colors",
+                    isDarkMode
+                    ? "border-white/15 bg-zinc-900 text-gray-300 hover:bg-zinc-800"
+                    : "border-gray-300 bg-white text-gray-700 hover:bg-gray-100",
+                    "disabled:opacity-40 disabled:cursor-not-allowed",
+                ].join(" ")}
+                >
+                {allChecked ? "모두 해제" : "모두 체크"}
+            </Button>
+
+
+
+            <Button
+                onClick={remediateSelected}
+                disabled={actionDisabled}
+                className={`
+                    h-8 px-3 rounded border text-xs
+                    border-orange-900/50
+                    bg-orange-500/10 text-orange-500
+                    hover:bg-orange-500/20
+                    transition-colors
+                    flex items-center gap-2
+                    disabled:opacity-40 disabled:cursor-not-allowed
+                `}
+                >
+                {(selectRunning || bulkRunning) ? (
+                    <Loader2 className="size-4 animate-spin" />
+                ) : (
+                    <Eye className="size-4" />   
+                )}
+                선택 조치하기 ({selectedCodes.length})
+            </Button>
+
+            </div>
+
+          </div>
+
+          <div className={`text-[11px] ${sub} mt-1`}>
+            취약 항목 {items.length}개 (개별 조치 또는 전체 조치 실행)
+          </div>
+        </DialogHeader>
+
+        <div className="max-h-[60vh] overflow-auto">
+          <table className={`w-full text-[12px] ${text}`}>
+            <thead className={`sticky top-0 z-10 ${cardBg}`}>
+              <tr className={`border-b ${border} ${sub}`}>
+
+
+                <th className="py-3 px-2 w-[44px]">
+                    <div className="flex items-center justify-center">
+                        <Checkbox
+                        checked={allChecked}
+                        onCheckedChange={toggleAll}
+                        disabled={headerDisabled || items.length === 0}
+                        />
+                    </div>
+                </th>
+
+
+
+
+
+                <th className="text-left py-3 px-4 font-normal w-[90px]">코드</th>
+                <th className="text-left py-3 px-4 font-normal">검사항목</th>
+                <th className="text-left py-3 px-4 font-normal w-[120px]">카테고리</th>
+                <th className="text-left py-3 px-4 font-normal w-[90px]">상태</th>
+                <th className="text-left py-3 px-4 font-normal w-[90px]">심각도</th>
+                <th className="text-left py-3 px-4 font-normal w-[110px]">날짜</th>
+                <th className="text-left py-3 px-4 font-normal w-[170px]"></th>
+              </tr>
+            </thead>
+
+            <tbody>
+              {items.map((v) => {
+                const runState = stateByCode[v.code] ?? "idle";
+                const runUi = runStateUi(runState);
+                const stUi = statusUi(v.status);
+                const sevUi = severityUi(v.severity);
+                const err = errorByCode[v.code];
+
+                const running = bulkRunning || runState === "running";
+
+                return (
+                  <tr key={v.id} className={`border-b ${border} ${hover} transition-colors`}>
+                    
+                    {/* ✅ NEW: 행 체크박스 컬럼 */}
+                    <td className="py-3 px-2 align-top">
+                    <div
+                        className="flex items-start justify-center pt-1"
+                        onClick={(e) => e.stopPropagation()} // ✅ row 클릭 먹는 거 방지
+                    >
+                        <Checkbox
+                        checked={!!selected[v.code]}
+                        onCheckedChange={() => toggleOne(v.code)}
+                        disabled={headerDisabled || running}
+                        />
+                    </div>
+                    </td>
+                                
+                    
+                    
+                    
+                    
+                    {/* 코드 */}
+                    <td className="py-3 px-4 align-top text-orange-500">
+                      {v.code}
+                    </td>
+
+                    {/* 검사항목 (제목 + 설명) */}
+                    <td className="py-3 px-4 align-top">
+                      <div className="leading-5">{v.title}</div>
+                      <div className={`text-[11px] ${sub} leading-4 mt-1`}>
+                        {v.description}
+                      </div>
+                      {err ? (
+                        <div className="text-[11px] text-red-500 mt-1">에러: {err}</div>
+                      ) : null}
+                    </td>
+
+                    {/* 카테고리 */}
+                    <td className={`py-3 px-4 align-top ${sub}`}>
+                      {v.category || "-"}
+                    </td>
+
+                    {/* 상태: 스샷처럼 [취약] */}
+                    <td className="py-3 px-4 align-top">
+                      <span className={stUi.cls}>{stUi.text}</span>
+                    </td>
+
+                    {/* 심각도: 점 + 라벨 */}
+                    <td className="py-3 px-4 align-top">
+                      <div className="flex items-center gap-2">
+                        <span className={`${sevUi.dot}`}>●</span>
+                        <span className={sub}>{sevUi.label}</span>
+                      </div>
+                      {/* (선택) 실행상태도 같은 셀에 작게 */}
+                      <div className={`text-[10px] mt-1 ${runUi.cls}`}>
+                        ● {runUi.label}
+                      </div>
+                    </td>
+
+                    {/* 날짜 */}
+                    <td className={`py-3 px-4 align-top ${sub}`}>
+                      {fmtDate(v.discoveredDate)}
+                    </td>
+
+                    {/* 버튼들: 스샷처럼 오른쪽 작은 버튼 */}
+                    <td className="py-3 px-4 align-top">
+                      <div className="flex items-center justify-end gap-2">
+                        <Button
+                            onClick={() => onOpenDetail(v.code)}
+                            disabled={bulkRunning}
+                            className={[
+                                "h-8 px-3 text-[11px] rounded border transition-colors flex items-center gap-2",
+                                isDarkMode
+                                ? "border-white/15 bg-zinc-900 text-gray-300 hover:bg-zinc-800"
+                                : "border-gray-300 bg-white text-gray-700 hover:bg-gray-100",
+                                "disabled:opacity-40 disabled:cursor-not-allowed",
+                            ].join(" ")}
+                            >
+                            <Eye className="size-4" />
+                            상세
+                        </Button>
+
+
+                        
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+
+              {items.length === 0 && (
+                <tr>
+                  <td colSpan={7} className={`py-10 text-center text-xs ${sub}`}>
+                    조치할 취약 항목이 없습니다.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}

@@ -1,5 +1,5 @@
 import { AppHeader } from "./Header";
-import { useMemo, useState, useEffect } from "react";
+import { useMemo, useState, useEffect, useCallback  } from "react";
 import {
   Shield,
   Terminal,
@@ -20,9 +20,10 @@ type Server = {
 
 type ScanHistoryItem = {
   historyId: string;
-  serverId: string;
+  serverId?: string;   // ✅ 필수 -> optional 로
   serverName: string;
-  startedAt: string; // ISO
+  jobType?: "SCAN";    // ✅ home/history에 있음(선택)
+  startedAt: string;
   durationSec?: number;
   status: ScanStatus;
   summary?: {
@@ -31,6 +32,7 @@ type ScanHistoryItem = {
     critical: number;
   };
 };
+
 
 
 type ScanHomePageProps = {
@@ -51,21 +53,43 @@ function pad2(n: number) {
   return String(n).padStart(2, "0");
 }
 
-function formatKoreanDate(iso: string) {
-  // iso: "YYYY-MM-DDTHH:mm:ss"
-  const [d, t] = iso.split("T");
-  if (!d || !t) return iso;
+function normalizeDatetime(dt: string) {
+  if (!dt || dt === "-") return null;
+
+  // ISO 형태 (2026-02-13T11:49:46Z)
+  if (dt.includes("T")) {
+    return dt.replace("Z", "").split(".")[0];
+  }
+
+  // DB datetime 형태 (2026-02-13 11:49:46) -> (2026-02-13T11:49:46)
+  if (dt.includes(" ")) {
+    const [d, t] = dt.split(" ");
+    if (d && t) return `${d}T${t}`;
+  }
+
+  return null;
+}
+
+function formatKoreanDate(dt: string) {
+  const norm = normalizeDatetime(dt);
+  if (!norm) return "-";
+  const [d] = norm.split("T");
+  if (!d) return "-";
   const [y, m, day] = d.split("-");
+  if (!y || !m || !day) return "-";
   return `${y}.${m}.${day}`;
 }
 
-function formatTime(iso: string) {
-  const t = iso.split("T")[1];
+function formatTime(dt: string) {
+  const norm = normalizeDatetime(dt);
+  if (!norm) return "-";
+  const t = norm.split("T")[1];
   if (!t) return "-";
   const [hh, mm, ss] = t.split(":");
   if (!hh || !mm) return "-";
   return `${hh}:${mm}${ss ? `:${ss}` : ""}`;
 }
+
 
 function statusColor(status: ScanStatus, isDark: boolean) {
   if (isDark) {
@@ -114,6 +138,60 @@ export function ScanHomePage(props: ScanHomePageProps) {
   const servers = props.servers ?? [];
 
 
+  // ✅ [NEW] 서버별 최신 진단 이력 (대시보드 메인용)
+const [statusList, setStatusList] = useState<ScanHistoryItem[]>([]);
+const [statusLoading, setStatusLoading] = useState(false);
+const [statusError, setStatusError] = useState<string | null>(null);
+
+const fetchStatus = useCallback(async () => {
+  try {
+    setStatusLoading(true);
+    setStatusError(null);
+
+    const res = await fetch("/api/v1/home/history", {
+      method: "GET",
+      headers: { accept: "application/json" },
+    });
+
+    if (!res.ok) throw new Error(`GET /api/v1/home/history 실패: ${res.status}`);
+
+    const data: ScanHistoryItem[] = await res.json();
+    setStatusList(data ?? []);
+  } catch (e: any) {
+    setStatusError(e?.message ?? "status 조회 실패");
+    setStatusList([]);
+  } finally {
+    setStatusLoading(false);
+  }
+}, []);
+
+
+// ✅ [NEW] 최근 진단이력(왼쪽) 자동 폴링
+useEffect(() => {
+  const hasRunning = statusList.some((h) => h.status === "진행중");
+  if (!hasRunning) return;
+
+  const startedAt = Date.now();
+  const id = setInterval(() => {
+    // 60초 지나면 폴링 종료(원하는 시간으로 조절)
+    if (Date.now() - startedAt > 60_000) {
+      clearInterval(id);
+      return;
+    }
+    fetchStatus().catch(() => {});
+  }, 1500);
+
+  return () => clearInterval(id);
+}, [statusList, fetchStatus]);
+
+
+useEffect(() => {
+  fetchStatus();
+}, [fetchStatus]);
+
+
+
+
 
   const bgColor = isDarkMode ? "bg-black" : "bg-white";
   const cardBg = isDarkMode ? "bg-zinc-950" : "bg-gray-50";
@@ -123,14 +201,15 @@ export function ScanHomePage(props: ScanHomePageProps) {
   const hoverBg = isDarkMode ? "hover:bg-zinc-900/50" : "hover:bg-gray-100";
 
 
+  // ✅ [CHANGED] 왼쪽(서버별 최근) 은 /diagnostics/status 데이터를 그대로 사용
   const latestByServer = useMemo(() => {
     const map = new Map<string, ScanHistoryItem>();
-    const sorted = [...histories].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
-    for (const h of sorted) {
-      if (!map.has(h.serverId)) map.set(h.serverId, h);
+    for (const h of statusList) {
+      map.set(h.serverName, h);
     }
     return map;
-  }, [histories]);
+  }, [statusList]);
+
 
   const latestOverall = useMemo(() => {
     return [...histories].sort((a, b) => b.startedAt.localeCompare(a.startedAt))[0] ?? null;
@@ -146,7 +225,11 @@ export function ScanHomePage(props: ScanHomePageProps) {
           h.historyId.toLowerCase().includes(q) ||
           h.startedAt.toLowerCase().includes(q);
 
-        const matchesServer = serverFilter === "전체" || h.serverId === serverFilter;
+        const matchesServer =
+          serverFilter === "전체" ||
+          h.serverId === serverFilter ||     // serverId가 있으면 그걸로도 매칭
+          h.serverName === serverFilter;     // ✅ home API 기준
+
         const matchesStatus = statusFilter === "전체" || h.status === statusFilter;
 
         return matchesSearch && matchesServer && matchesStatus;
@@ -165,23 +248,33 @@ export function ScanHomePage(props: ScanHomePageProps) {
   
 
 
-  const handleScanServer = async (serverId: string) => {
+  const handleScanServer = async (serverName: string) => {
     try {
-      setBusyServerId(serverId);
-      await props.onScanServer?.(serverId);
+      setBusyServerId(serverName);
+      await props.onScanServer?.(serverName);
+
+      // ✅ 즉시 1번 갱신 + 2초 뒤 한 번 더
+      await fetchStatus();
+      setTimeout(() => { fetchStatus().catch(() => {}); }, 2000);
     } finally {
       setBusyServerId(null);
     }
   };
 
+
   const handleScanAll = async () => {
     try {
       setBusyAll(true);
       await props.onScanAll?.();
+
+      await fetchStatus();
+      setTimeout(() => { fetchStatus().catch(() => {}); }, 2000);
     } finally {
       setBusyAll(false);
     }
   };
+
+
 
   return (
     <div className={`h-screen ${bgColor} ${textPrimary} p-4 font-mono overflow-hidden flex flex-col`}>
@@ -193,45 +286,6 @@ export function ScanHomePage(props: ScanHomePageProps) {
             onToggleDarkMode={() => setIsDarkMode(!isDarkMode)}
           />
 
-
-
-
-          {/* Quick actions */}
-          <div className={`flex items-center gap-2 pt-2 border-t ${borderColor}`}>
-            <Terminal className="size-3 text-gray-500" />
-            <span className="text-[10px] text-gray-500">빠른 실행:</span>
-
-            <button
-              onClick={handleScanAll}
-              disabled={busyAll}
-              className={`px-3 py-1 rounded border ${
-                busyAll ? "opacity-60 cursor-not-allowed" : ""
-              } border-orange-900/50 bg-orange-500/10 text-orange-500 hover:bg-orange-500/20 transition-colors flex items-center gap-1 text-xs`}
-            >
-              {busyAll ? <RefreshCcw className="size-3 animate-spin" /> : <Play className="size-3" />}
-              모두 진단하기
-            </button>
-
-            <span className={`ml-2 ${isDarkMode ? "text-gray-700" : "text-gray-400"}`}>·</span>
-
-
-            {latestOverall && (
-              <div className={`ml-2 text-[10px] ${textSecondary} flex items-center gap-2`}>
-                <span>최근 전체 진단:</span>
-                <span className="text-orange-500">{latestOverall.serverName}</span>
-                <span className={isDarkMode ? "text-gray-700" : "text-gray-400"}>|</span>
-                <span>{formatKoreanDate(latestOverall.startedAt)}</span>
-                <span>{formatTime(latestOverall.startedAt)}</span>
-                <button
-                  onClick={() => handleOpenHistory(latestOverall.historyId)}
-                  className={`ml-2 px-2 py-1 rounded border ${borderColor} ${hoverBg} transition-colors flex items-center gap-1`}
-                >
-                  <ArrowRight className="size-3" />
-                  상세
-                </button>
-              </div>
-            )}
-          </div>
         </div>
 
         {/* Main layout */}
@@ -240,30 +294,56 @@ export function ScanHomePage(props: ScanHomePageProps) {
           <div className="col-span-4 flex flex-col gap-3 min-h-0">
             {/* Stats */}
             <div className="grid grid-cols-2 gap-2 shrink-0">
+              {/* 이력 */}
               <div className={`border ${borderColor} ${cardBg} p-3`}>
                 <div className={`text-xs ${textSecondary} mb-1`}>// 이력</div>
                 <div className={`text-2xl ${textPrimary}`}>{stats.total}</div>
                 <div className={`text-xs ${textSecondary}`}>전체 진단 기록</div>
               </div>
 
+              {/* 완료 */}
               <div className={`border ${borderColor} ${cardBg} p-3`}>
                 <div className="text-xs text-green-500 mb-1">// 완료</div>
                 <div className="text-2xl text-green-500">{stats.done}</div>
                 <div className={`text-xs ${textSecondary}`}>정상 종료</div>
               </div>
 
-              <div className={`border ${borderColor} ${cardBg} p-3`}>
-                <div className="text-xs text-yellow-500 mb-1">// 진행중</div>
-                <div className="text-2xl text-yellow-500">{stats.running}</div>
-                <div className={`text-xs ${textSecondary}`}>스캔 실행</div>
-              </div>
-
+              {/* 실패 (원래 진행중 자리 대체) */}
               <div className={`border ${borderColor} ${cardBg} p-3`}>
                 <div className="text-xs text-red-500 mb-1">// 실패</div>
                 <div className="text-2xl text-red-500">{stats.failed}</div>
                 <div className={`text-xs ${textSecondary}`}>오류/중단</div>
               </div>
+
+              {/* 모두 진단하기 (원래 실패 자리 대체) */}
+              {/* 모두 진단하기 */}
+              <div className={`border ${borderColor} ${cardBg} p-3 flex flex-col justify-between`}>
+                <div className={`text-xs ${textSecondary} mb-2`}>// 전체 실행</div>
+
+                <button
+                  onClick={handleScanAll}
+                  disabled={busyAll}
+                  className={`w-full px-3 py-2 rounded border ${
+                    busyAll ? "opacity-60 cursor-not-allowed" : ""
+                  } border-orange-900/50 bg-orange-500/10 text-orange-500 
+                    hover:bg-orange-500/20 transition-colors 
+                    flex items-center justify-center gap-2 text-xs`}
+                >
+                  {busyAll ? (
+                    <RefreshCcw className="size-4 animate-spin" />
+                  ) : (
+                    <Play className="size-4" />
+                  )}
+                  모두 진단하기
+                </button>
+
+                <div className={`text-[10px] ${textSecondary} mt-2`}>
+                  전체 서버 대상 점검
+                </div>
+              </div>
+
             </div>
+
 
             {/* Recent scan per server */}
             <div className={`border ${borderColor} ${cardBg} p-3 flex flex-col flex-1 min-h-0`}>
@@ -274,77 +354,91 @@ export function ScanHomePage(props: ScanHomePageProps) {
 
               <div className="flex-1 overflow-auto min-h-0">
                 <div className="space-y-2">
-                  {servers.map((s) => {
-                    const last = latestByServer.get(s.id) ?? null;
-                    const busy = busyServerId === s.id;
-                    return (
-                      <div
-                        key={s.id}
-                        className={`border ${borderColor} ${isDarkMode ? "bg-zinc-950/60" : "bg-white"} p-2 rounded`}
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <span className="text-orange-500 text-xs">{s.name}</span>
-                              <span className={`text-[10px] ${textSecondary} truncate`}>({s.ip})</span>
-                            </div>
+              {statusLoading && (
+                <div className={`text-[10px] ${textSecondary}`}>최근 상태 불러오는 중...</div>
+              )}
+              {!statusLoading && statusError && (
+                <div className={`text-[10px] ${textSecondary}`}>상태 조회 실패: {statusError}</div>
+              )}
 
-                            {last ? (
-                              <div className={`text-[10px] ${textSecondary} mt-1`}>
-                                최근: {formatKoreanDate(last.startedAt)} {formatTime(last.startedAt)}{" "}
-                                <span className={isDarkMode ? "text-gray-700" : "text-gray-400"}>|</span>{" "}
-                                <span className={statusColor(last.status, isDarkMode)}>[{last.status}]</span>
-                              </div>
-                            ) : (
-                              <div className={`text-[10px] ${textSecondary} mt-1`}>최근 진단 없음</div>
-                            )}
+              {!statusLoading && !statusError && statusList.map((item) => {
+                const busy = busyServerId === item.serverName;
+                const hasRun = normalizeDatetime(item.startedAt) !== null;
 
-                            <div className={`text-[10px] ${textSecondary} mt-1 truncate`}>
-                              OS: {s.os}
-                            </div>
-                          </div>
+                return (
+                  <div
+                    key={item.serverName}
+                    className={`border ${borderColor} ${isDarkMode ? "bg-zinc-950/60" : "bg-white"} p-2 rounded`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          {/* ✅ 서버명: API serverName 그대로 */}
+                          <span className="text-orange-500 text-xs">{item.serverName}</span>
 
-                          <div className="flex flex-col items-end gap-2 shrink-0">
-                            <button
-                              onClick={() => handleScanServer(s.id)}
-                              disabled={busy}
-                              className={`px-2 py-1 rounded border ${
-                                busy ? "opacity-60 cursor-not-allowed" : ""
-                              } border-orange-900/50 bg-orange-500/10 text-orange-500 hover:bg-orange-500/20 transition-colors flex items-center gap-1 text-[10px]`}
-                            >
-                              {busy ? <RefreshCcw className="size-3 animate-spin" /> : <Play className="size-3" />}
-                              진단하기
-                            </button>
-
-                            {last && (
-                              <button
-                                //onClick={() => handleOpenHistory(last.historyId)}
-                                onClick={(e) => {
-                                    e.stopPropagation();
-                                    handleOpenHistory(last.historyId);
-                                }}
-                                className={`px-2 py-1 rounded border ${borderColor} ${hoverBg} transition-colors flex items-center gap-1 text-[10px]`}
-                              >
-                                <ArrowRight className="size-3" />
-                                상세
-                              </button>
-                            )}
-                          </div>
+                          {/* IP는 status 응답에 없어서 SERVERS에서 찾아오기 */}
+                          <span className={`text-[10px] ${textSecondary} truncate`}>
+                            ({servers.find((s) => s.name === item.serverName)?.ip ?? "-"})
+                          </span>
                         </div>
 
-                        {last?.summary && (
-                          <div className={`mt-2 text-[10px] ${textSecondary} flex items-center gap-2`}>
-                            <span>항목 {last.summary.total}</span>
-                            <span className={isDarkMode ? "text-gray-700" : "text-gray-400"}>|</span>
-                            <span className="text-red-500">취약 {last.summary.vulnerable}</span>
-                            <span className={isDarkMode ? "text-gray-700" : "text-gray-400"}>|</span>
-                            <span className="text-orange-500">긴급 {last.summary.critical}</span>
+                        {hasRun ? (
+                          <div className={`text-[10px] ${textSecondary} mt-1`}>
+                            최근: {formatKoreanDate(item.startedAt)} {formatTime(item.startedAt)}{" "}
+                            <span className={isDarkMode ? "text-gray-700" : "text-gray-400"}>|</span>{" "}
+                            <span className={statusColor(item.status, isDarkMode)}>[{item.status}]</span>
                           </div>
+                        ) : (
+                          <div className={`text-[10px] ${textSecondary} mt-1`}>최근 진단 없음</div>
                         )}
+
+                        <div className={`text-[10px] ${textSecondary} mt-1 truncate`}>
+                          OS: {servers.find((s) => s.name === item.serverName)?.os ?? "-"}
+                        </div>
                       </div>
-                    );
-                  })}
-                </div>
+
+                      <div className="flex flex-col items-end gap-2 shrink-0">
+                        <button
+                          // ✅ 컨테이너 onScanServer는 "serverName"을 받으니까 그대로 item.serverName 전달
+                          onClick={() => handleScanServer(item.serverName)}
+                          disabled={busy}
+                          className={`px-2 py-1 rounded border ${busy ? "opacity-60 cursor-not-allowed" : ""}
+                            border-orange-900/50 bg-orange-500/10 text-orange-500 hover:bg-orange-500/20 transition-colors
+                            flex items-center gap-1 text-[10px]`}
+                          >
+                            {busy ? <RefreshCcw className="size-3 animate-spin" /> : <Play className="size-3" />}
+                            진단하기
+                          </button>
+
+                          {hasRun && (
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleOpenHistory(item.historyId);
+                              }}
+                              className={`px-2 py-1 rounded border ${borderColor} ${hoverBg} transition-colors flex items-center gap-1 text-[10px]`}
+                            >
+                              <ArrowRight className="size-3" />
+                              상세
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {item.summary && hasRun && (
+                        <div className={`mt-2 text-[10px] ${textSecondary} flex items-center gap-2`}>
+                          <span>항목 {item.summary.total}</span>
+                          <span className={isDarkMode ? "text-gray-700" : "text-gray-400"}>|</span>
+                          <span className="text-red-500">취약 {item.summary.vulnerable}</span>
+                          <span className={isDarkMode ? "text-gray-700" : "text-gray-400"}>|</span>
+                          <span className="text-orange-500">긴급 {item.summary.critical}</span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
               </div>
 
               
@@ -385,7 +479,7 @@ export function ScanHomePage(props: ScanHomePageProps) {
                     >
                       <option value="전체">전체 서버</option>
                       {servers.map((s) => (
-                        <option key={s.id} value={s.id}>
+                        <option key={s.id} value={s.name}>
                           {s.name}
                         </option>
                       ))}
