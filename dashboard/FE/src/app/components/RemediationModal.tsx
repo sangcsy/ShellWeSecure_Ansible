@@ -130,6 +130,14 @@ export function RemediationModal({
     () => Object.entries(selected).filter(([, v]) => v).map(([k]) => k),
     [selected]
   );
+  const excludedGoodCount = useMemo(
+    () => items.filter((v) => v.status === "양호").length,
+    [items]
+  );
+  const actionableCount = useMemo(
+    () => items.length - excludedGoodCount,
+    [items.length, excludedGoodCount]
+  );
 
   const allChecked = useMemo(() => {
     const selectable = items.filter((v) => v.status !== "양호");
@@ -235,7 +243,7 @@ export function RemediationModal({
           </div>
 
           <div className={`text-[11px] ${sub} mt-1`}>
-            취약 항목 {items.length}개 (개별 조치 또는 전체 조치 실행)
+            대상 {items.length}개 / 조치 가능 {actionableCount}개 / 양호 제외 {excludedGoodCount}개
           </div>
         </DialogHeader>
 
