@@ -4,6 +4,7 @@
 # 자동조치: U-63
 # 항목명: sudo 명령어 접근 관리
 # 조치 내용: /etc/sudoers 및 /etc/sudoers.d/* 파일 소유자 root, 권한 640 설정
+#           (수정: /etc/sudoers.d "디렉토리 자체"는 조치 대상에서 제외)
 #
 # 사용법: U-63.sh <MODE> <BACKUP_DIR>
 #   MODE: "apply" | "dry-run"
@@ -22,7 +23,7 @@ REQUIRED_PERM="640"
 # 점검 대상 파일 수집
 target_files=()
 [[ -f "/etc/sudoers" ]] && target_files+=("/etc/sudoers")
-[[ -d "/etc/sudoers.d" ]] && target_files+=("/etc/sudoers.d")
+# [[ -d "/etc/sudoers.d" ]] && target_files+=("/etc/sudoers.d")  # <- 디렉토리 자체는 제외
 
 if [[ -d "/etc/sudoers.d" ]]; then
   for f in /etc/sudoers.d/*; do

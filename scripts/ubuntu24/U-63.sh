@@ -1,173 +1,118 @@
 #!/bin/bash
-
 ################################################################################
-# U-63: sudo 명령어 접근 관리
-# 점검 내용: /etc/sudoers 파일 권한 적절성 여부 점검
-# 판단 기준:
-#   양호: /etc/sudoers 파일 소유자가 root이고, 파일 권한이 640 이하인 경우
-#   취약: /etc/sudoers 파일 소유자가 root가 아니거나, 파일 권한이 640을 초과하는 경우
-# 위험도: 상
+# U-63: sudo 명령어 접근 관리 (Rocky9/Rocky10/Ubuntu24 공통)
+# 점검 내용:
+#   - /etc/sudoers 파일 소유자/권한 점검
+#   - /etc/sudoers.d 디렉토리 자체는 점검 제외
+#   - /etc/sudoers.d 내부 "파일만" 점검(README/임시/숨김 제외)
+#
+# 판단 기준(요청 반영: 640 이하):
+#   양호: 소유자 root, 권한 640 이하
+#   취약: 소유자 root 아님 또는 권한이 640 초과
+#   점검 불가: 필수 파일(/etc/sudoers) 없거나 stat 실패 등
+#
+# 출력(2줄):
+#   1) STATUS (양호|취약|수동 확인 필요|점검 불가)
+#   2) CURRENT_STATE
 ################################################################################
 
 status="양호"
 current_state=""
-vuln_reasons=""
+reasons=()
 checked_files=0
 vuln_count=0
 
-# 점검 대상 파일 목록
-TARGET_FILES=(
-    "/etc/sudoers"
-    "/etc/sudoers.d"
-)
+SUDOERS="/etc/sudoers"
+SUDOERS_D="/etc/sudoers.d"
 
-# sudoers 파일 권한 점검 함수
-check_sudoers_file() {
-    local file="$1"
-    local is_vuln=false
-    local file_vuln_msg=""
-    
-    # 소유자 확인
-    local owner=$(stat -c "%U" "$file" 2>/dev/null)
-    
-    # 권한 확인
-    local raw_perm=$(stat -c "%a" "$file" 2>/dev/null)
-    local perm=$(printf "%04d" "$raw_perm")
-    
-    # 권한 문자열 분리
-    local s_perm="${perm:0:1}"  # 특수 권한
-    local u_perm="${perm:1:1}"  # User
-    local g_perm="${perm:2:1}"  # Group
-    local o_perm="${perm:3:1}"  # Other
-    
-    # 1. Owner 체크 (root만 허용)
-    if [ "$owner" != "root" ]; then
-        is_vuln=true
-        file_vuln_msg="${file_vuln_msg}소유자위반($owner) "
-    fi
-    
-    # 2. 특수 권한 체크
-    if [ "$s_perm" != "0" ]; then
-        is_vuln=true
-        file_vuln_msg="${file_vuln_msg}특수권한발견($s_perm) "
-    fi
-    
-    # 3. User 권한 체크
-    # 640 이하 기준: User는 읽기(4) 또는 읽기+쓰기(6)만 허용
-    if [ "$u_perm" != "6" ] && [ "$u_perm" != "4" ]; then
-        is_vuln=true
-        file_vuln_msg="${file_vuln_msg}User권한이상($u_perm) "
-    fi
-    
-    # 4. Group 권한 체크
-    # 640 이하 기준: Group은 읽기(4) 또는 권한없음(0)만 허용
-    if [ "$g_perm" != "4" ] && [ "$g_perm" != "0" ]; then
-        is_vuln=true
-        file_vuln_msg="${file_vuln_msg}Group권한이상($g_perm) "
-    fi
-    
-    # 5. Other 권한 체크
-    # 640 이하 기준: Other는 권한없음(0)만 허용
-    if [ "$o_perm" != "0" ]; then
-        is_vuln=true
-        file_vuln_msg="${file_vuln_msg}Other권한노출($o_perm) "
-    fi
-    
-    # 결과 반환
-    if [ "$is_vuln" = true ]; then
-        echo "VULN:$file_vuln_msg"
-        return 1
-    else
-        echo "OK:소유자(root) 및 권한($perm) 적절"
-        return 0
-    fi
+# 권한이 "640 이하"인지 판정 (특수권한=0, user<=6, group<=4, other==0)
+is_perm_le_640() {
+  local perm4="$1"
+  local s="${perm4:0:1}"
+  local u="${perm4:1:1}"
+  local g="${perm4:2:1}"
+  local o="${perm4:3:1}"
+
+  # 특수권한 없어야 함
+  [[ "$s" != "0" ]] && return 1
+
+  # user: 0~6 허용(7은 x)
+  (( u <= 6 )) || return 1
+
+  # group: 0~4 허용(5~7은 x)
+  (( g <= 4 )) || return 1
+
+  # other: 반드시 0
+  [[ "$o" == "0" ]] || return 1
+
+  return 0
 }
 
-# 메인 점검 로직 
-all_ok_status=""
+check_one_file() {
+  local f="$1"
 
-# 1. /etc/sudoers 파일 점검
-if [ -f "/etc/sudoers" ]; then
-    checked_files=$((checked_files + 1))
-    
-    sudoers_result=$(check_sudoers_file "/etc/sudoers")
-    
-    if echo "$sudoers_result" | grep -q "^VULN:"; then
-        status="취약"
-        vuln_detail="${sudoers_result#VULN:}"
-        vuln_reasons="${vuln_reasons}[/etc/sudoers: ${vuln_detail}] "
-        vuln_count=$((vuln_count + 1))
-    elif echo "$sudoers_result" | grep -q "^OK:"; then
-        ok_detail="${sudoers_result#OK:}"
-        all_ok_status="${all_ok_status}[/etc/sudoers: ${ok_detail}] "
-    fi
-else
+  local owner perm perm4
+  owner="$(stat -c '%U' "$f" 2>/dev/null)"
+  perm="$(stat -c '%a' "$f" 2>/dev/null)"
+
+  if [[ -z "$owner" || -z "$perm" ]]; then
     status="점검 불가"
-    current_state="/etc/sudoers 파일 없음"
-    printf "%s\n%s\n" "$status" "$current_state"
-    exit 0
-fi
+    reasons+=("$f: stat 실패(메타정보 확인 불가)")
+    return 0
+  fi
 
-# 2. /etc/sudoers.d 디렉토리 내 파일들 점검
-if [ -d "/etc/sudoers.d" ]; then
-    # sudoers.d 디렉토리 자체 권한 점검
-    checked_files=$((checked_files + 1))
-    
-    sudoers_d_result=$(check_sudoers_file "/etc/sudoers.d")
-    
-    if echo "$sudoers_d_result" | grep -q "^VULN:"; then
-        status="취약"
-        vuln_detail="${sudoers_d_result#VULN:}"
-        vuln_reasons="${vuln_reasons}[/etc/sudoers.d/: ${vuln_detail}] "
-        vuln_count=$((vuln_count + 1))
-    elif echo "$sudoers_d_result" | grep -q "^OK:"; then
-        ok_detail="${sudoers_d_result#OK:}"
-        all_ok_status="${all_ok_status}[/etc/sudoers.d/: ${ok_detail}] "
-    fi
-    
-    # sudoers.d 디렉토리 내부 파일들 점검
-    # README, .swp, ~ 백업 파일 등은 제외
-    for sudoers_file in /etc/sudoers.d/*; do
-        # 디렉토리나 특수 파일 제외
-        if [ ! -f "$sudoers_file" ]; then
-            continue
-        fi
-        
-        # 파일명 추출 (local 제거)
-        filename=$(basename "$sudoers_file")
-        
-        # README, 백업 파일, 숨김 파일 제외
-        if [ "$filename" = "README" ] || \
-           echo "$filename" | grep -q '\.swp$' || \
-           echo "$filename" | grep -q '~$' || \
-           echo "$filename" | grep -q '^\.' ; then
-            continue
-        fi
-        
-        checked_files=$((checked_files + 1))
-        
-        file_result=$(check_sudoers_file "$sudoers_file")
-        
-        if echo "$file_result" | grep -q "^VULN:"; then
-            status="취약"
-            vuln_detail="${file_result#VULN:}"
-            vuln_reasons="${vuln_reasons}[$sudoers_file: ${vuln_detail}] "
-            vuln_count=$((vuln_count + 1))
-        elif echo "$file_result" | grep -q "^OK:"; then
-            ok_detail="${file_result#OK:}"
-            all_ok_status="${all_ok_status}[$sudoers_file: ${ok_detail}] "
-        fi
+  perm4="$(printf "%04d" "$perm")"
+
+  local violated=()
+  [[ "$owner" != "root" ]] && violated+=("owner=${owner}")
+
+  if ! is_perm_le_640 "$perm4"; then
+    violated+=("perm=${perm4}(>640)")
+  fi
+
+  if (( ${#violated[@]} > 0 )); then
+    status="취약"
+    ((vuln_count++))
+    reasons+=("$f: $(IFS=', '; echo "${violated[*]}")")
+  fi
+}
+
+# 1) /etc/sudoers 필수
+if [[ ! -f "$SUDOERS" ]]; then
+  status="점검 불가"
+  current_state="/etc/sudoers 파일 없음"
+else
+  ((checked_files++))
+  check_one_file "$SUDOERS"
+
+  # 2) sudoers.d 내부 파일만 점검 (디렉토리 자체 제외)
+  if [[ -d "$SUDOERS_D" ]]; then
+    shopt -s nullglob
+    for f in "$SUDOERS_D"/*; do
+      [[ ! -f "$f" ]] && continue
+      base="$(basename "$f")"
+      [[ "$base" == "README" ]] && continue
+      [[ "$base" =~ \.swp$ ]] && continue
+      [[ "$base" =~ ~$ ]] && continue
+      [[ "$base" =~ ^\. ]] && continue
+
+      ((checked_files++))
+      check_one_file "$f"
     done
+    shopt -u nullglob
+  fi
 fi
 
-# 최종 결과 생성
-if [ "$checked_files" -eq 0 ]; then
-    status="점검 불가"
-    current_state="sudoers 관련 파일 없음"
-elif [ "$status" = "양호" ]; then
-    current_state="모든 sudoers 파일 소유자 및 권한(640 이하) 양호: ${all_ok_status}"
+# 최종 상태 문자열 구성
+if [[ "$status" == "양호" ]]; then
+  current_state="sudoers 권한 양호(기준: owner=root, perm 640 이하) - 점검대상 ${checked_files}개"
+elif [[ "$status" == "취약" ]]; then
+  current_state="취약 설정 발견(총 ${vuln_count}개): $(IFS='; '; echo "${reasons[*]}")"
 else
-    current_state="취약 설정 발견(총 ${vuln_count}개):${vuln_reasons}"
+  # 점검 불가
+  if (( ${#reasons[@]} > 0 )); then
+    current_state="$(IFS='; '; echo "${reasons[*]}")"
+  fi
 fi
 
 # 결과 출력
