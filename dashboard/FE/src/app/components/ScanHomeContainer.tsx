@@ -63,6 +63,17 @@ export default function ScanHomeContainer() {
     setHistories(data ?? []);
   }, []);
 
+  // ✅ 새로고침(첫 렌더) 시 이력 불러오기
+  useEffect(() => {
+    loadHome().catch((e: any) => {
+      setHistoryError(e?.message ?? "홈 이력 조회 실패");
+      setHistories([]);
+    }).finally(() => {
+      setHistoryLoading(false);
+    });
+  }, [loadHome]);
+
+
   useEffect(() => {
     const hasRunning = histories.some(h => h.status === "진행중");
     if (!hasRunning) return;
