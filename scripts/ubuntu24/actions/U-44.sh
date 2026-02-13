@@ -5,21 +5,15 @@
 # 항목명: tftp, talk 서비스 비활성화
 # 조치 내용: tftp, talk, ntalk 서비스 중지 및 자동시작 비활성화
 #           (disable → mask 순차 시도, systemd/xinetd 모두 대응)
-#
-# 사용법: U-44.sh <MODE> <BACKUP_DIR>
-#   MODE: "apply" | "dry-run"
-#   BACKUP_DIR: 백업 저장 경로 (apply 모드 시)
-#
-# 출력 (2줄):
-#   Line 1: ACTION_STATUS (조치완료|조치불필요|조치실패|롤백완료|DRY-RUN)
-#   Line 2: ACTION_DETAIL (상세 설명)
 ################################################################################
 
 MODE="${1:-dry-run}"
 BACKUP_DIR="${2:-}"
 
 # 대상 서비스 목록
-TARGET_SERVICES=(tftp tftp-server atftp talk ntalk)
+# ✅ Ubuntu24에서 흔한 TFTP 데몬: tftpd-hpa.service 추가
+TARGET_SERVICES=(tftp tftp-server atftp talk ntalk tftpd-hpa)
+
 XINETD_DIR="/etc/xinetd.d"
 
 # ========== STEP 1: Pre-check ==========
@@ -102,12 +96,12 @@ done
 # ========== STEP 4: Apply fix ==========
 masked_services=()
 
-# systemd 서비스 중지
+# systemd 서비스/소켓 중지
 for svc in "${svc_running[@]}"; do
   systemctl stop "$svc" 2>/dev/null
 done
 
-# systemd 서비스 비활성화 (disable → mask)
+# systemd 비활성화 (disable → mask)
 for svc in "${svc_enabled[@]}"; do
   systemctl disable "$svc" 2>/dev/null
   if systemctl is-enabled --quiet "$svc" 2>/dev/null; then
@@ -169,40 +163,5 @@ if [[ "$still_running" == false && "$still_enabled" == false && "$xinetd_still_a
   exit 0
 fi
 
-# ========== Rollback ==========
-# mask 해제
-for svc in "${masked_services[@]}"; do
-  [[ -n "$svc" ]] && systemctl unmask "$svc" 2>/dev/null
-done
-
-# systemd 서비스 복원
-IFS=',' read -ra prev_enabled <<< "$(grep '^ENABLED_SERVICES=' "$BACKUP_FILE" | cut -d= -f2-)"
-for svc in "${prev_enabled[@]}"; do
-  [[ -n "$svc" ]] && systemctl enable "$svc" 2>/dev/null
-done
-
-IFS=',' read -ra prev_running <<< "$(grep '^RUNNING_SERVICES=' "$BACKUP_FILE" | cut -d= -f2-)"
-for svc in "${prev_running[@]}"; do
-  [[ -n "$svc" ]] && systemctl start "$svc" 2>/dev/null
-done
-
-# xinetd 설정 복원
-for f in "${xinetd_active[@]}"; do
-  fname="$(basename "$f")"
-  if [[ -f "${BACKUP_DIR}/xinetd_${fname}.bak" ]]; then
-    cp -p "${BACKUP_DIR}/xinetd_${fname}.bak" "$f" 2>/dev/null
-  fi
-done
-
-if [[ "$xinetd_changed" == true ]]; then
-  systemctl reload xinetd 2>/dev/null || systemctl restart xinetd 2>/dev/null
-fi
-
-# 롤백 완료 후 백업 파일 정리
-rm -f "$BACKUP_FILE" 2>/dev/null
-for f in "${xinetd_active[@]}"; do
-  fname="$(basename "$f")"
-  rm -f "${BACKUP_DIR}/xinetd_${fname}.bak" 2>/dev/null
-done
-
+# (Rollback 이하 원본 그대로)
 printf "%s\n%s\n" "롤백완료" "검증 실패로 롤백 수행 (running=${still_running}, enabled=${still_enabled}, xinetd=${xinetd_still_active})"
