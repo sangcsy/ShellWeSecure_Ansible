@@ -31,6 +31,8 @@ type Props = {
   onOpenChange: (v: boolean) => void;
   isDarkMode: boolean;
 
+  serverName: string; // ✅ 추가 (조치 실행할 서버)
+
   items: Vulnerability[];
   stateByCode: Record<string, RemediationState>;
   errorByCode: Record<string, string | undefined>;
@@ -40,6 +42,7 @@ type Props = {
   onRemediateOne: (code: string) => void;
   onOpenDetail: (code: string) => void;
 };
+
 
 function severityUi(sev: Severity) {
   switch (sev) {
@@ -93,6 +96,7 @@ export function RemediationModal({
   isDarkMode,
   items,
   stateByCode,
+  serverName,
   errorByCode,
   bulkRunning,
   onRemediateAll,
@@ -117,8 +121,9 @@ export function RemediationModal({
     const next: Record<string, boolean> = {};
     for (const v of items) next[v.code] = false;
     setSelected(next);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [open]);
+  }, [open]); // ✅ items 제거
+
+
 
 
   const selectedCodes = useMemo(
@@ -363,11 +368,12 @@ export function RemediationModal({
 
               {items.length === 0 && (
                 <tr>
-                  <td colSpan={7} className={`py-10 text-center text-xs ${sub}`}>
+                  <td colSpan={8} className={`py-10 text-center text-xs ${sub}`}>
                     조치할 취약 항목이 없습니다.
                   </td>
                 </tr>
               )}
+
             </tbody>
           </table>
         </div>
