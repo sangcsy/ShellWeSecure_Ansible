@@ -63,7 +63,7 @@ export function SecurityChatbot({ isDarkMode, vulnerabilities }: SecurityChatbot
 
     try {
       const genAI = new GoogleGenerativeAI(apiKey);
-      const model = genAI.getGenerativeModel({ model: "gemini-pro" });
+      const model = genAI.getGenerativeModel({ model: "gemini-2.5-flash" });
 
       // 취약점 데이터를 컨텍스트로 제공
       const context = `
