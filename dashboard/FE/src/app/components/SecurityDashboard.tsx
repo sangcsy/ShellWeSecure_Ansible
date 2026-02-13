@@ -329,8 +329,6 @@ export function SecurityDashboard() {
   const [postActionDoneCodes, setPostActionDoneCodes] = useState<string[]>([]);
   const [postActionFailedCodes, setPostActionFailedCodes] = useState<string[]>([]);
   const [postActionRecheckCodes, setPostActionRecheckCodes] = useState<string[]>([]);
-  const [autoRecheckEnabled, setAutoRecheckEnabled] = useState(true);
-  const [autoRecheckTriggered, setAutoRecheckTriggered] = useState(false);
   const [recheckRunning, setRecheckRunning] = useState(false);
   const [recheckError, setRecheckError] = useState<string | null>(null);
   const {
@@ -572,7 +570,6 @@ export function SecurityDashboard() {
       setPostActionFailedCodes(failedCodes);
       setPostActionRecheckCodes(targets);
       setRecheckError(null);
-      setAutoRecheckTriggered(false);
       setPostActionOpen(true);
       toast.success("조치 실행이 완료되었습니다.");
     } catch (e: any) {
@@ -585,7 +582,6 @@ export function SecurityDashboard() {
       setPostActionFailedCodes(targets);
       setPostActionRecheckCodes(targets);
       setRecheckError(msg);
-      setAutoRecheckTriggered(false);
       setPostActionOpen(true);
       toast.error("조치 실행 실패", { description: msg });
     } finally {
@@ -648,19 +644,6 @@ export function SecurityDashboard() {
       setRecheckRunning(false);
     }
   };
-
-  useEffect(() => {
-    if (!postActionOpen || !autoRecheckEnabled || autoRecheckTriggered || recheckRunning) return;
-    if (postActionRecheckCodes.length === 0) return;
-    setAutoRecheckTriggered(true);
-    handleRunRecheck();
-  }, [
-    postActionOpen,
-    autoRecheckEnabled,
-    autoRecheckTriggered,
-    recheckRunning,
-    postActionRecheckCodes,
-  ]);
 
   const handleOpenDetailFromRemediation = async (code: string) => {
     const found = sourceVulnerabilities.find((v) => normalizeCode(v.code) === normalizeCode(code));
@@ -1371,7 +1354,6 @@ if (osMatch) {
       <AlertDialog
         open={postActionOpen}
         onOpenChange={(open) => {
-          if (!open) setAutoRecheckTriggered(false);
           setPostActionOpen(open);
         }}
       >
@@ -1384,17 +1366,6 @@ if (osMatch) {
           </AlertDialogHeader>
 
           <div className="text-xs space-y-2">
-            <div className="flex items-center justify-between rounded border border-white/10 p-2">
-              <div>조치 후 자동 재점검</div>
-              <button
-                type="button"
-                className={`px-2 py-1 rounded border ${autoRecheckEnabled ? "text-green-500 border-green-500/40" : "text-gray-400 border-gray-500/40"}`}
-                onClick={() => setAutoRecheckEnabled((v) => !v)}
-                disabled={recheckRunning}
-              >
-                {autoRecheckEnabled ? "ON" : "OFF"}
-              </button>
-            </div>
             <div>
               <span className="text-cyan-400">재점검 대상 {postActionRecheckCodes.length}개</span>
               {postActionRecheckCodes.length > 0 ? (
@@ -1421,7 +1392,6 @@ if (osMatch) {
               type="button"
               variant="outline"
               onClick={() => {
-                setAutoRecheckTriggered(false);
                 setPostActionOpen(false);
               }}
               disabled={recheckRunning}
