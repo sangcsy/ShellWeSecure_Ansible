@@ -1,0 +1,73 @@
+---
+- name: OT 보안 자동조치 (Simple Mode)
+  hosts: all
+  gather_facts: no  # 접속 불가 시 rescue로 가기 위해 수동 수집
+  
+  vars:
+    api_host: "http://127.0.0.1:8000"
+    action_list: "{{ target_codes.split(',') if target_codes is defined else all_action_checks }}"
+    local_script_dir: "{{ playbook_dir }}/../../scripts/{{ os_type }}{{ os_version }}"
+    local_action_dir: "{{ local_script_dir }}/actions"
+    
+    # 결과 보고용 초기값
+    action_status: "RUNNING"
+    action_results: []
+    os_type: "{{ os_type | default('Unknown') }}"
+    os_version: "{{ os_version | default('Unknown') }}"
+
+  tasks:
+    - name: 🛠️ 자동조치 프로세스 시작
+      block:
+        # [단계 1] 연결 확인
+        - name: 1. SSH 연결 확인
+          wait_for_connection:
+            timeout: 5
+          register: conn_result
+          ignore_unreachable: yes
+
+        - name: 2. 연결 실패 시 중단 (Rescue 이동)
+          fail:
+            msg: "SSH 접속 불가"
+          when: conn_result.unreachable is defined and conn_result.unreachable
+
+        # [단계 3] 조치 스크립트 실행 루프
+        - name: 3. 보안 자동조치 실행
+          include_tasks: simple-action-task.yml
+          loop: "{{ action_list }}"
+          loop_control:
+            loop_var: code
+
+        - name: 4. 상태를 SUCCESS로 변경
+          set_fact:
+            action_status: "SUCCESS"
+
+      # =======================================================
+      # [Rescue] 에러 발생 시 (접속 실패, 스크립트 에러 등)
+      # =======================================================
+      rescue:
+        - name: 조치 실패 상태로 변경
+          set_fact:
+            action_status: "FAIL"
+            current_time: "{{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
+
+      # =======================================================
+      # [Always] 백엔드로 최종 결과 전송
+      # =======================================================
+      always:
+        - name: 📡 백엔드로 조치 결과 전송
+          uri:
+            url: "{{ api_host }}{{ history_id }}"
+            method: POST
+            body_format: json
+            body:
+              STATUS: "{{ action_status }}"
+              HOSTNAME: "{{ inventory_hostname }}"
+              OS_TYPE: "{{ os_type }}"
+              OS_VERSION: "{{ os_version }}"
+              TIMESTAMP: "{{ ansible_date_time.iso8601 | default(current_time | default('Unknown')) }}"
+              CHECK_COUNT: "{{ action_results | length }}"
+              RESULTS: "{{ action_results }}"
+            status_code: 200
+          delegate_to: localhost
+          become: no
+          ignore_errors: yes

@@ -1,0 +1,46 @@
+---
+- name: "{{ code }} - 조치 수행 (Block-Rescue)"
+  block:
+    # 1. 조치 스크립트 존재 확인
+    - name: "{{ code }} - 조치 스크립트 존재 확인"
+      stat:
+        path: "{{ local_action_dir }}/{{ code }}.sh"
+      delegate_to: localhost
+      register: action_stat
+      become: no
+
+    - name: "{{ code }} - 스크립트 부재 시 에러"
+      fail:
+        msg: "ACTION_SCRIPT_MISSING"
+      when: not action_stat.stat.exists
+
+    # 2. 조치 스크립트 실행
+    - name: "{{ code }} - 조치 스크립트 실행"
+      script:
+        cmd: "{{ local_action_dir }}/{{ code }}.sh"
+      become: yes
+      register: action_output
+      # 조치 스크립트 내부에서 실패하더라도 리스트에 기록하기 위해 에러 무시
+      failed_when: false 
+
+    # 3. 결과 파싱 및 추가
+    - name: "{{ code }} - 조치 결과 추가"
+      set_fact:
+        action_results: "{{ action_results + [ item_result ] }}"
+      vars:
+        lines: "{{ action_output.stdout_lines | default([]) | map('trim') | select | list }}"
+        item_result:
+          CHECK_CODE: "{{ code }}"
+          # 스크립트가 "조치완료", "조치불필요", "조치실패" 중 하나를 첫 줄에 출력한다고 가정
+          ACTION_STATUS: "{{ lines[0] if (lines | length > 0) else '조치실패' }}"
+          CURRENT_STATE: "{{ lines[1] if (lines | length > 1) else '상세 정보 없음' }}"
+
+  rescue:
+    - name: "{{ code }} - 조치 예외 발생 시 기록"
+      set_fact:
+        action_results: "{{ action_results + [ error_result ] }}"
+      vars:
+        error_result:
+          CHECK_CODE: "{{ code }}"
+          ACTION_STATUS: "조치실패"
+          CURRENT_STATE: "런타임 에러 또는 스크립트 누락"

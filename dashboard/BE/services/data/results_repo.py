@@ -10,7 +10,7 @@ if str(BE_DIR) not in sys.path:
     sys.path.append(str(BE_DIR))
 
 from core.config import settings
-from models.schemas import CategoryStat, HistoryStatistics, Vulnerability, Severity, VulnStatus
+from models.schemas import CategoryStat, HistoryStatistics, Vulnerability, Severity, VulnStatus, HomeStatus
 from services.data.meta_repo import MetadataLoader
 
 class ResultRepository:
