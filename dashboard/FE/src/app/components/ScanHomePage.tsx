@@ -51,24 +51,35 @@ function pad2(n: number) {
   return String(n).padStart(2, "0");
 }
 
-function normalizeIso(iso: string) {
-  if (!iso || iso === "-") return null;
-  return iso.replace("Z", "").split(".")[0]; // 2026-...Z -> 2026-...
+function normalizeDatetime(dt: string) {
+  if (!dt || dt === "-") return null;
+
+  // ISO 형태 (2026-02-13T11:49:46Z)
+  if (dt.includes("T")) {
+    return dt.replace("Z", "").split(".")[0];
+  }
+
+  // DB datetime 형태 (2026-02-13 11:49:46) -> (2026-02-13T11:49:46)
+  if (dt.includes(" ")) {
+    const [d, t] = dt.split(" ");
+    if (d && t) return `${d}T${t}`;
+  }
+
+  return null;
 }
 
-
-function formatKoreanDate(iso: string) {
-  const norm = normalizeIso(iso);
+function formatKoreanDate(dt: string) {
+  const norm = normalizeDatetime(dt);
   if (!norm) return "-";
   const [d] = norm.split("T");
   if (!d) return "-";
   const [y, m, day] = d.split("-");
+  if (!y || !m || !day) return "-";
   return `${y}.${m}.${day}`;
 }
 
-
-function formatTime(iso: string) {
-  const norm = normalizeIso(iso);
+function formatTime(dt: string) {
+  const norm = normalizeDatetime(dt);
   if (!norm) return "-";
   const t = norm.split("T")[1];
   if (!t) return "-";
@@ -76,6 +87,7 @@ function formatTime(iso: string) {
   if (!hh || !mm) return "-";
   return `${hh}:${mm}${ss ? `:${ss}` : ""}`;
 }
+
 
 function statusColor(status: ScanStatus, isDark: boolean) {
   if (isDark) {
@@ -191,7 +203,11 @@ useEffect(() => {
           h.historyId.toLowerCase().includes(q) ||
           h.startedAt.toLowerCase().includes(q);
 
-        const matchesServer = serverFilter === "전체" || h.serverId === serverFilter;
+        const matchesServer =
+          serverFilter === "전체" ||
+          h.serverId === serverFilter ||     // serverId가 있으면 그걸로도 매칭
+          h.serverName === serverFilter;     // ✅ home API 기준
+
         const matchesStatus = statusFilter === "전체" || h.status === statusFilter;
 
         return matchesSearch && matchesServer && matchesStatus;
@@ -319,7 +335,7 @@ useEffect(() => {
 
               {!statusLoading && !statusError && statusList.map((item) => {
                 const busy = busyServerId === item.serverId;
-                const hasRun = normalizeIso(item.startedAt) !== null;
+                const hasRun = normalizeDatetime(item.startedAt) !== null;
 
                 return (
                   <div
@@ -435,7 +451,7 @@ useEffect(() => {
                     >
                       <option value="전체">전체 서버</option>
                       {servers.map((s) => (
-                        <option key={s.id} value={s.id}>
+                        <option key={s.id} value={s.name}>
                           {s.name}
                         </option>
                       ))}

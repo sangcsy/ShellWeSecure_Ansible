@@ -13,8 +13,9 @@ type Server = {
 
 type ScanHistoryItem = {
   historyId: string;
-  serverId: string;
+  serverId?: string;        // ✅ home API에는 없음
   serverName: string;
+  jobType?: string;         // ✅ home API에 있음(SCAN)
   startedAt: string;
   durationSec?: number;
   status: ScanStatus;
@@ -24,6 +25,7 @@ type ScanHistoryItem = {
     critical: number;
   };
 };
+
 
 const SERVERS: Server[] = [
   { id: "rocky9-server1",  name: "rocky9-server1",  ip: "192.168.1.101", os: "Rocky9" },
@@ -36,6 +38,7 @@ const SERVERS: Server[] = [
 
 
 export default function ScanHomeContainer() {
+  const [polling, setPolling] = useState(false);
   const [histories, setHistories] = useState<ScanHistoryItem[]>([]);
   const navigate = useNavigate();
   const onOpenHistory = useCallback((historyId: string) => {
@@ -61,13 +64,22 @@ export default function ScanHomeContainer() {
   }, []);
 
   useEffect(() => {
-    loadHome().catch((e: any) => {
-      setHistoryError(e?.message ?? "홈 이력 조회 실패");
-      setHistories([]);
-    }).finally(() => {
-      setHistoryLoading(false);
-    });
-  }, [loadHome]);
+    const hasRunning = histories.some(h => h.status === "진행중");
+    if (!hasRunning) return;
+
+    const startedAt = Date.now();
+    const id = setInterval(() => {
+      if (Date.now() - startedAt > 60_000) { // 60초
+        clearInterval(id);
+        return;
+      }
+      loadHome().catch(() => {});
+    }, 1500);
+
+    return () => clearInterval(id);
+  }, [histories, loadHome]);
+
+
 
   const runDiagnosis = useCallback(async (serverName: string) => {
     const res = await fetch("/api/v1/diagnostics/run", {
@@ -107,22 +119,21 @@ export default function ScanHomeContainer() {
 
 
   const onScanAll = useCallback(async () => {
-  const res = await fetch("/api/v1/diagnostics/run/all", {
-    method: "POST",
-    headers: { accept: "application/json" },
-  });
+    const res = await fetch("/api/v1/diagnostics/run/all", {
+      method: "POST",
+      headers: { accept: "application/json" },
+    });
 
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(`POST /api/v1/diagnostics/run/all 실패: ${res.status} ${text}`);
-  }
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new Error(`POST /api/v1/diagnostics/run/all 실패: ${res.status} ${text}`);
+    }
 
-  // 필요하면 응답 로그 확인
-  // const data = await res.json();
-  // console.log(data);
+    await loadHome(); // 시작된 이력들 바로 보이게 1번만
+  }, [loadHome]);
 
-  await loadHome(); // 실행 후 홈 이력 갱신
-}, [loadHome]);
+
+
 
 
 

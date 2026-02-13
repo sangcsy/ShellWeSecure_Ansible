@@ -121,18 +121,20 @@ export function SecurityDashboard() {
 
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
-  const toDetailHistoryId = (hid: string) => hid.startsWith("H-") ? hid.slice(2) : hid;
+  const toDetailHistoryId = (hid: string) => hid; // ✅ 그냥 그대로
+
 
 
 
 
   type DashboardStats = {
-    historyId: string;
+    history_id: string; // ✅ API 스펙
     total: number;
     critical: number;
     vulnerable: number;
     good: number;
   };
+
 
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [statsLoading, setStatsLoading] = useState(false);
@@ -249,7 +251,7 @@ export function SecurityDashboard() {
       setCatLoading(true);
       setCatError(null);
       try {
-        const res = await fetch(`/api/v1/stats/${historyId}/category`, {
+        const res = await fetch(`/api/v1/dashboard/${historyId}/category`, {
           headers: { accept: "application/json" },
         });
         if (!res.ok) throw new Error(`API ${res.status}`);
@@ -543,9 +545,13 @@ const getBaseline = (code: unknown) =>
 
   // 통계 계산 (전체 데이터 기준으로 고정)
   const totalVulnerabilities = stats?.total ?? 0;
-  const criticalCount = stats?.critical ?? 0;
   const vulnerableCount = stats?.vulnerable ?? 0;
   const goodCount = stats?.good ?? 0;
+
+  // ✅ "긴급" 대신 "수동 확인 필요"로 쓸 값
+  const manualCount =
+    vulnerabilities.filter(v => v.status === "수동 확인 필요").length;
+
 
 
   // 카테고리 목록
@@ -605,10 +611,10 @@ const getBaseline = (code: unknown) =>
                 <div className={`text-xs ${textSecondary}`}>검사 항목</div>
               </div>
 
-              <div className={`border border-orange-900/50 ${cardBg} p-3`}>
-                <div className="text-xs text-orange-500 mb-1">// 긴급</div>
-                <div className="text-2xl text-orange-500">{criticalCount}</div>
-                <div className="text-xs text-orange-400/60">즉시 조치</div>
+              <div className={`border ${borderColor} ${cardBg} p-3`}>
+                <div className={`text-xs ${textSecondary} mb-1`}>// 수동 확인</div>
+                <div className="text-2xl text-yellow-500">{manualCount}</div>
+                <div className={`text-xs ${textSecondary}`}>즉시 조치</div>
               </div>
 
               <div className={`border ${borderColor} ${cardBg} p-3`}>
