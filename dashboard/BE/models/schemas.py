@@ -4,8 +4,8 @@ from enum import Enum
 
 # --- Enums (PDF의 Enum 정의 반영) ---
 class HomeStatus(str, Enum):
-    COMPLETED = "완료"
-    IN_PROGRESS = "진행중"
+    SUCCESS = "완료"
+    RUNNING = "진행중"
     FAILED = "실패"
 
 class Severity(str, Enum):
