@@ -42,4 +42,6 @@ def get_category_distribution_legacy(history_id: str):
 @router.get("/dashboard/{history_id}/{code}", response_model=Vulnerability)
 def get_specific_vulnerability_detail(history_id: str, code: str):
     detail = result_repo.get_code(history_id, code)
+    if not detail:
+        raise HTTPException(status_code=404, detail=f"Code '{code}' not found in history '{history_id}'")
     return detail

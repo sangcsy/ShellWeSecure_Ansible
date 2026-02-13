@@ -234,7 +234,7 @@ class HistoryRepository:
         # Duration 계산
         try:
             start = datetime.strptime(target_item['timestamp'], "%Y-%m-%d %H:%M:%S")
-            target_item['duration'] = (datetime.now() - start).seconds
+            target_item['duration'] = int((datetime.now() - start).total_seconds())
         except:
             target_item['duration'] = 0
 
@@ -276,7 +276,7 @@ class HistoryRepository:
         # 4. 종료 시간 계산 (실패/취소 시점)
         try:
             start = datetime.strptime(target_item['timestamp'], "%Y-%m-%d %H:%M:%S")
-            target_item['duration'] = (datetime.now() - start).seconds
+            target_item['duration'] = int((datetime.now() - start).total_seconds())
         except:
             target_item['duration'] = 0
 
@@ -359,6 +359,21 @@ class HistoryRepository:
             data["status"] = "RUNNING"
 
         self._save_json(detail_file, data)
+
+        # 5. 모든 항목이 완료되었으면 인덱스 파일의 상태도 갱신
+        if data.get("status") == "SUCCESS":
+            index_file, _ = self._get_paths(job_type)
+            index_data = self._load_json(index_file)
+            target_item = next((item for item in index_data if item['id'] == history_id), None)
+            if target_item:
+                target_item['status'] = "SUCCESS"
+                try:
+                    start = datetime.strptime(target_item['timestamp'], "%Y-%m-%d %H:%M:%S")
+                    target_item['duration'] = int((datetime.now() - start).total_seconds())
+                except:
+                    target_item['duration'] = 0
+                self._save_json(index_file, index_data)
+                print(f"✅ [Repo] Index status updated to SUCCESS for {history_id}")
 
     # ----------------------------------------------------------------
     # 3. 전체 조회 (SCAN + ACTION 병합 or 필터링)

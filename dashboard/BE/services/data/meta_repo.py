@@ -32,7 +32,7 @@ class MetadataLoader:
         try:
             # 1. 인코딩 감지 및 읽기
             try:
-                df = pd.read_csv(csv_path, encoding='utf-8')
+                df = pd.read_csv(csv_path, encoding='utf-8-sig')
             except UnicodeDecodeError:
                 df = pd.read_csv(csv_path, encoding='cp949')
 

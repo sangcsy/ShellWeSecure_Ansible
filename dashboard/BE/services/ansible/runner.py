@@ -48,7 +48,7 @@ def __run_cmd(command: List[str], history_id: str, job_type: JobType, result_pat
             # stderr=subprocess.DEVNULL
         )
         return True
-    except subprocess.CalledProcessError as e:
+    except Exception as e:
         print(f"[ERROR] Ansible 명령어 실행 실패: {e}")
         history_repo.update_status(history_id, job_type, "FAIL")
         return False

@@ -123,7 +123,7 @@ def receive_scan_result(history_id: str, payload: AnsibleResultPayload):
     return {"status": "ok", "received_id": history_id}
 
 @router.post("/action/check_result/{history_id}")
-def receive_action_result(history_id: str, payload: AnsibleScriptPayload):
+def receive_action_result(history_id: str, payload: AnsibleResultPayload):
     """
     [진단 결과 수신] Ansible action.yml 종료(SUCCESS, FAIL) 시 호출
     """
