@@ -15,6 +15,7 @@ type ScanHistoryItem = {
   historyId: string;
   serverId?: string;        // ✅ home API에는 없음
   serverName: string;
+  displayName?: string;
   jobType?: string;         // ✅ home API에 있음(SCAN)
   startedAt: string;
   durationSec?: number;

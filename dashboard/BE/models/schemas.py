@@ -48,6 +48,7 @@ class HistorySummary(BaseModel):
 class HistoryItem(BaseModel):
     historyId: str
     serverName: str
+    displayName: str = ""
     jobType: JobType = JobType.SCAN
     startedAt: str
     durationSec: int

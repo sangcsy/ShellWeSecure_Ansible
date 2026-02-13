@@ -321,6 +321,7 @@ export function SecurityDashboard() {
   const [scanStatus, setScanStatus] = useState<"완료" | "진행중" | "대기중">("완료");
   const [selectedServer, setSelectedServer] = useState<string>("rocky9-server1");
   const [historyServerName, setHistoryServerName] = useState<string | null>(null);
+  const [historyDisplayName, setHistoryDisplayName] = useState<string | null>(null);
   const [vulnerabilities, setVulnerabilities] = useState<Vulnerability[]>([]);
   const [isRemediationOpen, setIsRemediationOpen] = useState(false);
 
@@ -444,10 +445,13 @@ export function SecurityDashboard() {
           ? list.find((x: any) => x?.historyId === historyId)
           : null;
         const serverName = found?.serverName ?? null;
+        const displayName = found?.displayName ?? serverName ?? null;
         setHistoryServerName(serverName);
+        setHistoryDisplayName(displayName);
         if (serverName) setSelectedServer(serverName);
       } catch {
         setHistoryServerName(null);
+        setHistoryDisplayName(null);
       }
     };
 
@@ -1196,6 +1200,11 @@ console.log("Host:", host, "OS:", osType, "Version:", osVersion);
                     </button>
                   </div>
                 </div>
+                <div className={`text-[11px] ${textSecondary} mb-2`}>
+                  대상: <span className={textPrimary}>{historyDisplayName || historyServerName || resolveServerName()}</span>
+                  <span className={isDarkMode ? "text-gray-600" : "text-gray-400"}> | </span>
+                  이력: <span className={textPrimary}>{historyId || "-"}</span>
+                </div>
 
                 {/* Search and Filters */}
                 <div className="space-y-2">
@@ -1393,6 +1402,14 @@ console.log("Host:", host, "OS:", osType, "Version:", osVersion);
                     <div className={`text-xs ${getSeverityColor(selectedVuln.severity, isDarkMode)}`}>
                       {getSeverityLabel(selectedVuln.severity)}
                     </div>
+                  </div>
+                  <div>
+                    <div className={`text-xs ${textSecondary} mb-1`}>대상 서버</div>
+                    <div className={`text-xs ${textPrimary}`}>{historyDisplayName || historyServerName || resolveServerName()}</div>
+                  </div>
+                  <div>
+                    <div className={`text-xs ${textSecondary} mb-1`}>점검 이력</div>
+                    <div className={`text-xs ${textPrimary}`}>{historyId || "-"}</div>
                   </div>
                 </div>
 

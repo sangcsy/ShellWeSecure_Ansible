@@ -22,6 +22,7 @@ type ScanHistoryItem = {
   historyId: string;
   serverId?: string;   // ✅ 필수 -> optional 로
   serverName: string;
+  displayName?: string;
   jobType?: "SCAN";    // ✅ home/history에 있음(선택)
   startedAt: string;
   durationSec?: number;
@@ -374,7 +375,7 @@ useEffect(() => {
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
                           {/* ✅ 서버명: API serverName 그대로 */}
-                          <span className="text-orange-500 text-xs">{item.serverName}</span>
+                          <span className="text-orange-500 text-xs">{item.displayName || item.serverName}</span>
 
                           {/* IP는 status 응답에 없어서 SERVERS에서 찾아오기 */}
                           <span className={`text-[10px] ${textSecondary} truncate`}>
@@ -540,7 +541,7 @@ useEffect(() => {
                             <td className={`py-2 px-3 ${textSecondary}`}>{date}</td>
                             <td className={`py-2 px-3 ${textSecondary}`}>{time}</td>
                             <td className="py-2 px-3">
-                              <div className={textPrimary}>{h.serverName}</div>
+                              <div className={textPrimary}>{h.displayName || h.serverName}</div>
                               <div className={`text-[10px] ${textSecondary}`}>
                                 {servers.find((s) => s.name === h.serverName)?.ip ?? "-"}
                               </div>

@@ -93,10 +93,13 @@ class HistoryRepository:
         summary_data = record.get("summary", {})
         j_type = JobType(record.get("job_type", "SCAN"))
         normalized_summary = self._normalize_summary(summary_data, j_type)
+        server_name = record["server_name"]
+        display_name = record.get("display_name") or server_name
         
         return HistoryItem(
             historyId=record["id"],
-            serverName=record["server_name"],
+            serverName=server_name,
+            displayName=display_name,
             jobType=j_type,
             startedAt=record["timestamp"],
             durationSec=record.get("duration", 0),
@@ -145,10 +148,20 @@ class HistoryRepository:
         else:
             summary = {"total": len(target_codes) if target_codes else 0, "success": 0, "failed": 0}
 
+        scan_scope = "partial" if (job_type == JobType.SCAN and target_codes) else "full"
+        display_name = (
+            f"{server_name} [부분 재점검 {len(target_codes)}개]"
+            if job_type == JobType.SCAN and target_codes
+            else server_name
+        )
+
         new_record = {
             "id": history_id,
             "server_name": server_name,
+            "display_name": display_name,
             "job_type": job_type.value,
+            "scan_scope": scan_scope if job_type == JobType.SCAN else None,
+            "requested_codes": target_codes if target_codes else [],
             "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "duration": 0,
             "status": "RUNNING",
@@ -475,6 +488,7 @@ class HistoryRepository:
                 item = HistoryItem(
                     historyId=row.get("id"),
                     serverName=row.get("server_name"),
+                    displayName=(row.get("display_name") or row.get("server_name")),
                     jobType=job_type,
                     startedAt=row.get("timestamp"),
                     durationSec=int(row.get("duration", 0)),

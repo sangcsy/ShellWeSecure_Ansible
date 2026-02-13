@@ -58,7 +58,12 @@ def __run_cmd(command: List[str], history_id: str, job_type: JobType, result_pat
 # --------------------------------------------------
 def run_scan(server_name: str, target_codes: Optional[List[str]] = None) -> str:
     history_id = history_repo.generate_history_id()
-    history_repo.create_record(history_id, server_name, job_type=JobType.SCAN)
+    history_repo.create_record(
+        history_id,
+        server_name,
+        job_type=JobType.SCAN,
+        target_codes=target_codes
+    )
 
     api_url = f"http://localhost:8000/api/v1/scan/check_result/{history_id}"
 
