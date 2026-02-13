@@ -2,13 +2,14 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException
 from pydantic import BaseModel
 from typing import List
 
-from models.schemas import AnsibleResultPayload, ActionRequest, AnsibleScriptPayload, AnsibleTaskResult, JobType
+from models.schemas import AnsibleResultPayload, ActionRequest, AnsibleScriptPayload, AnsibleTaskResult, JobType, ActionStatusResponse
 from services.ansible.runner import (
     run_scan,
     run_action,
     get_server_list
 )
 from services.data.history_repo import HistoryRepository
+from services.data.action_repo import ActionRepository
 
 router = APIRouter(
     prefix="/api/v1",
@@ -16,6 +17,7 @@ router = APIRouter(
 )
 
 history_repo = HistoryRepository()
+action_repo = ActionRepository()
 
 # --------------------------------------------------
 # 1. 실행 (Trigger) API -> #TODO FE에서 status:started 받으면 폴링 시작
@@ -143,7 +145,7 @@ def receive_action_task_result(history_id: str, code: str, payload: AnsibleTaskR
 # 3. FE용 polling API
 #--------------------------------------------------
 @router.get("/scan/status/{history_id}")
-def get_scan_status(history_id: str):
+async def get_scan_status(history_id: str):
     """
     특정 점검 이력의 상태 조회 (FE용 Polling API)
     """
@@ -158,3 +160,15 @@ def get_scan_status(history_id: str):
         "historyId": history_id,
         "status": record.status
     }
+
+@router.get("/action/status/{history_id}", response_model=ActionStatusResponse)
+async def get_action_status(history_id: str):
+    """
+    [Polling] 특정 조치 이력(history_id)의 실시간 진행 상태 조회
+    """
+    status_data = action_repo.get_status(history_id)
+    
+    if not status_data:
+        raise HTTPException(status_code=404, detail="Action history not found")
+        
+    return status_data
