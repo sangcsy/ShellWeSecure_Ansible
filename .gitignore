@@ -14,4 +14,6 @@ __pycache__/
 *$py.class
 
 docs/scan/results/*.json
-docs/actions/results/*.json
+docs/scan/history_index.json
+docs/action/history_index.json
+docs/action/results/*.json

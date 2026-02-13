@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field
-from typing import List
+from typing import Any, List
 from enum import Enum
 
 # --- Enums (PDF의 Enum 정의 반영) ---
@@ -24,6 +24,20 @@ class VulnStatus(str, Enum):
 class JobType(str, Enum):
     SCAN = "SCAN"       # 일반 진단
     ACTION = "ACTION"   # 조치 (및 이행점검)
+
+# 진행률 정보를 담는 모델
+class ActionProgress(BaseModel):
+    current: int
+    total: int
+    percent: float
+
+# 최종 응답 모델
+class ActionStatusResponse(BaseModel):
+    historyId: str
+    status: str          # RUNNING, COMPLETED, FAIL
+    serverName: str
+    progress: ActionProgress
+    results: List[Any] = [] # 현재까지 완료된 조치 결과 리스트
 
 # --- Home Schema (페이지 1) ---
 class HistorySummary(BaseModel):
@@ -84,6 +98,7 @@ class CategoryStat(BaseModel):
 # ansible 스키마
 class ActionRequest(BaseModel):
     target_codes: List[str]  # 예: ["U-01", "U-02"]
+    
 # [Sub Model] 결과 리스트 내부의 개별 항목
 class AnsibleScanResultItem(BaseModel):
     check_code: str    = Field(..., alias="CHECK_CODE")
