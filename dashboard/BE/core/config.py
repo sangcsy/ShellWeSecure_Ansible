@@ -19,7 +19,12 @@ class Settings:
     # Docs & Data Paths
     DOC_PATH: Path = BASE_DIR / "docs"
     LOG_PATH: Path = DOC_PATH / "logs"
-    RESULTS_PATH: Path = DOC_PATH / "results"
+
+    SCAN_INDEX_PATH: Path = DOC_PATH / "scan" / "history_index.json"
+    SCAN_RESULTS_PATH: Path = DOC_PATH / "scan" / "results"
+    ACTION_INDEX_PATH: Path = DOC_PATH / "action" / "history_index.json"
+    ACTION_RESULTS_PATH: Path = DOC_PATH / "action" / "results"
+    METADATA_UNIX_CSV: Path = DOC_PATH / "requirements" / "UNIX.csv"
 
 settings = Settings()
 
