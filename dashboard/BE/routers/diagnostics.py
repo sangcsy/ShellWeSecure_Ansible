@@ -2,59 +2,150 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException
 from pydantic import BaseModel
 from typing import List
 
-from services.ansible_runner import run_ansible_playbook, get_ansible_server_list, run_all_diagnostics_task
-from services.history_service import get_server_latest_history
-
-from models.schemas import HistoryItem
+from models.schemas import AnsibleResultPayload, ActionRequest, AnsibleScriptPayload, AnsibleTaskResult, JobType
+from services.ansible.runner import (
+    run_scan,
+    run_action,
+    get_server_list
+)
+from services.data.history_repo import HistoryRepository
 
 router = APIRouter(
     prefix="/api/v1",
     tags=["diagnostics"]
 )
 
-# 요청 스키마 (Ansible 실행에는 serverName이 핵심)
-class AnsibleRequest(BaseModel):
-    serverName: str 
+history_repo = HistoryRepository()
 
+# --------------------------------------------------
+# 1. 실행 (Trigger) API -> #TODO FE에서 status:started 받으면 폴링 시작
+# --------------------------------------------------
 @router.post("/diagnostics/run")
-def trigger_diagnosis(request: AnsibleRequest, background_tasks: BackgroundTasks):
+def run_one_scan(server_name: str):
     """
-    [진단 실행] Ansible Playbook을 실행합니다.
+    특정 서버에 대해 Ansible 진단 실행
     """
-    if not request.serverName:
-        raise HTTPException(status_code=400, detail="serverName은 필수입니다.")
+    history_id = run_scan(server_name)
 
-    # 백그라운드에서 Ansible 실행
-    background_tasks.add_task(run_ansible_playbook, request.serverName)
-    
     return {
         "status": "started",
-        "message": f"Ansible 진단 요청됨: {request.serverName}",
-        "command": f"ansible-playbook playbooks/check.yml --limit {request.serverName}"
+        "historyId": history_id, 
+        "serverName": server_name
     }
 
-@router.post("/diagnostics/run/all")
-async def run_all_diagnostics(background_tasks: BackgroundTasks):
-    # 1. 사용자에게 보여줄 리스트 확보
-    servers = get_ansible_server_list()
-    
-    if not servers:
-        return {"status": "error", "message": "대상 서버가 없습니다."}
 
-    # 2. 실제 실행은 ansible-playbook의 대상을 'all'로 지정
-    # 개별 실행 함수가 run_ansible(host) 형태라면, host 인자에 "all"을 넘김
-    background_tasks.add_task(run_all_diagnostics_task)
-    
+@router.post("/diagnostics/run/all")
+def run_all_diagnostics(background_tasks: BackgroundTasks):
+    """
+    모든 서버에 대해 진단 실행
+    """
+    servers = get_server_list()
+
+    if not servers:
+        raise HTTPException(
+            status_code=404,
+            detail="대상 서버가 없습니다."
+        )
+
+    for server in servers:
+        background_tasks.add_task(run_scan, server)
+
     return {
-        "status": "success",
+        "status": "started",
         "message": "모든 서버에 대한 진단을 시작했습니다.",
         "target_count": len(servers),
         "targets": servers
     }
 
-@router.get("/diagnostics/status", response_model=List[HistoryItem])
-async def get_dashboard_status():
+
+@router.post("/diagnostics/action/{server_name}")
+def run_one_action(server_name: str, req: ActionRequest):
     """
-    [대시보드 메인] 서버별 최신 진단 이력(HistoryItem) 리스트 반환
+    특정 서버에 대해 Ansible 조치 실행
     """
-    return get_server_latest_history()
+    history_id = run_action(server_name, req.target_codes)
+
+    return {
+        "status": "started",
+        "historyId": history_id, 
+        "serverName": server_name
+    }
+
+
+@router.post("/diagnostics/action/{server_name}")
+# --------------------------------------------------
+# 2. Ansible 결과 수신 API (Callback)
+# --------------------------------------------------
+@router.post("/scan/check_result/{history_id}")
+def receive_scan_result(history_id: str, payload: AnsibleResultPayload):
+    """
+    [진단 결과 수신] Ansible check.yml 종료(SUCCESS, FAIL) 시 호출
+    """
+    full_result_data = payload.model_dump(by_alias=True)
+
+    history_repo.update_status(
+        history_id=history_id,
+        job_type=JobType.SCAN,
+        status=payload.status,
+        result_data=full_result_data  # 전체 데이터를 통째로 넘김
+    )
+    
+    return {"status": "ok", "received_id": history_id}
+
+@router.post("/action/check_result/{history_id}")
+def receive_action_result(history_id: str, payload: AnsibleScriptPayload):
+    """
+    [진단 결과 수신] Ansible action.yml 종료(SUCCESS, FAIL) 시 호출
+    """
+    full_result_data = payload.model_dump(by_alias=True)
+
+    history_repo.update_status(
+        history_id=history_id,
+        job_type=JobType.ACTION,
+        status=payload.status,
+        result_data=full_result_data
+    )
+    
+    return {"status": "ok", "received_id": history_id}
+
+@router.post("/action/check_result/{history_id}/{code}")
+def receive_action_task_result(history_id: str, code: str, payload: AnsibleTaskResult):
+    """
+    [조치 Task 수신] Ansible이 Action 하나 끝낼 때마다 호출
+    예: /action/check_result/H-1234/U-01
+    """
+    print(f"🔄 [Task] Action update: {history_id} -> {code} ({payload.status})")
+
+    # 1. Payload를 딕셔너리로 변환 (대문자 키 유지)
+    item_data = payload.model_dump(by_alias=True)
+
+    # 2. 레포지토리의 '부분 업데이트' 함수 호출
+    history_repo.update_single_item_status(
+        history_id=history_id,
+        job_type=JobType.ACTION,
+        code=code,
+        item_status=payload.status,
+        item_result=item_data
+    )
+    
+    return {"status": "ok", "updated_code": code}
+
+#--------------------------------------------------
+# 3. FE용 polling API
+#--------------------------------------------------
+@router.get("/scan/status/{history_id}")
+def get_scan_status(history_id: str):
+    """
+    특정 점검 이력의 상태 조회 (FE용 Polling API)
+    """
+    record = history_repo.get_status_only(history_id)
+    if not record:
+        raise HTTPException(
+            status_code=404,
+            detail=f"History ID '{history_id}' not found."
+        )
+    
+    return {
+        "historyId": history_id,
+        "status": record.status
+    }
