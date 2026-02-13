@@ -393,50 +393,73 @@ class HistoryRepository:
             failCount=fail
         )
     
-    def get_latest_per_server(self, job_type: JobType=JobType.SCAN) -> List[dict]:
-        # 1. 파일 로드 (기존에 저장된 snake_case 데이터)
+    def get_latest_per_server(self, job_type: JobType=JobType.SCAN) -> List[HistoryItem]:
+        """
+        [대시보드용] 각 서버별로 가장 최근 이력을 HistoryItem 객체 리스트로 반환
+        """
+        # 1. 파일 로드
         index_file, _ = self._get_paths(job_type)
         if not index_file.exists():
             return []
 
-        data = self._load_json(index_file)
-        # 예: [{"id": "...", "server_name": "...", "timestamp": "...", ...}]
+        raw_data = self._load_json(index_file)
 
-        # 2. 서버별 최신 항목 필터링 (Dictionary 활용)
-        # key: server_name, value: record_dict
+        # 2. 서버별 최신 데이터 필터링
         latest_map = {}
-
-        for record in data:
-            server_name = record.get("server_name")
-            current_ts = record.get("timestamp", "")  # 비교할 시간값
-
+        for row in raw_data:
+            server_name = row.get("server_name")
+            current_ts = row.get("timestamp", "")
+            
             if not server_name:
                 continue
-
-            # A. 맵에 없으면 추가
+                
             if server_name not in latest_map:
-                latest_map[server_name] = record
+                latest_map[server_name] = row
             else:
-                # B. 이미 있으면 날짜 비교 (문자열 비교 가능: "2026-02-13 14:00" > "13:00")
                 existing_ts = latest_map[server_name].get("timestamp", "")
                 if current_ts > existing_ts:
-                    latest_map[server_name] = record
+                    latest_map[server_name] = row
 
-        # 3. 데이터 포맷 변환 (snake_case DB 데이터 -> camelCase 응답 데이터)
+        # 3. 데이터 변환 (영어 -> 한글 매핑)
         result_list = []
-        for item in latest_map.values():
-            transformed_item = {
-                "historyId": item.get("id"),
-                "serverName": item.get("server_name"),
-                "jobType": item.get("job_type", job_type.value), # 저장된게 없으면 요청받은 타입 사용
-                "startedAt": item.get("timestamp"),
-                "durationSec": item.get("duration", 0),
-                "status": item.get("status"),
-                "summary": item.get("summary", {"total": 0, "vulnerable": 0, "critical": 0})
-            }
-            result_list.append(transformed_item)
+        
+        # ✅ 상태 변환용 매핑 테이블 정의
+        status_mapping = {
+            "SUCCESS": "완료",
+            "COMPLETED": "완료",
+            "RUNNING": "진행중",
+            "FAIL": "실패",
+            "FAILED": "실패"
+        }
 
-        # 4. 서버 이름 순 정렬 (옵션)
-        result_list.sort(key=lambda x: x["serverName"])
+        for row in latest_map.values():
+            try:
+                # DB에 저장된 영어 상태값 가져오기
+                raw_status = row.get("status", "FAIL").upper()
+                
+                # 매핑 테이블에서 한글 상태값으로 변환 (없으면 '실패' 처리)
+                # HomeStatus Enum이 있다면 HomeStatus(korean_status)로 감싸도 됩니다.
+                korean_status = status_mapping.get(raw_status, "실패")
+                
+                # HistoryItem 생성
+                item = HistoryItem(
+                    historyId=row.get("id"),
+                    serverName=row.get("server_name"),
+                    jobType=job_type,
+                    startedAt=row.get("timestamp"),
+                    durationSec=int(row.get("duration", 0)),
+                    
+                    # ✅ 변환된 한글 상태값 주입
+                    status=korean_status, 
+                    
+                    summary=HistorySummary(**row.get("summary", {"total": 0, "vulnerable": 0, "critical": 0}))
+                )
+                result_list.append(item)
+            except Exception as e:
+                print(f"⚠️ 데이터 변환 중 에러 발생 (Server: {row.get('server_name')}): {e}")
+                continue
 
+        # 4. 서버 이름 순 정렬
+        result_list.sort(key=lambda x: x.serverName)
+        
         return result_list
