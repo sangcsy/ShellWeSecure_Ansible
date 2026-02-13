@@ -36,8 +36,18 @@
     - name: "{{ code }} - 결과 데이터 파싱"
       set_fact:
         current_ts: "{{ lookup('pipe', 'date \"+%Y-%m-%d %H:%M:%S\"') }}"
-        final_status: "{{ action_output.stdout_lines[0] | default('조치실패') | trim }}"
-        final_msg: "{{ action_output.stdout_lines[1] | default('상세 정보 없음') | trim }}"
+        final_status_raw: "{{ action_output.stdout_lines[0] | default('') | trim }}"
+        final_msg: "{{ action_output.stdout_lines[1] | default('') | trim }}"
+
+    - name: "{{ code }} - 결과 상태 정규화"
+      set_fact:
+        final_status: >-
+          {% if final_status_raw in ['조치완료', '조치불필요', '조치실패', '롤백완료'] %}
+          {{ final_status_raw }}
+          {% else %}
+          조치실패
+          {% endif %}
+        final_msg: "{{ final_msg if final_msg | length > 0 else '상세 정보 없음' }}"
 
   rescue:
     - name: "{{ code }} - 예외 원인 분석 및 데이터 설정"

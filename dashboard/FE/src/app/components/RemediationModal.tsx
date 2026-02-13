@@ -2,8 +2,16 @@
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "./ui/dialog";
 import { Button } from "./ui/button";
 import { Eye, Loader2 } from "lucide-react";
-import { useEffect, useMemo, useState, useCallback } from "react";
+import { useEffect, useMemo, useState, useCallback, useRef } from "react";
 import { Checkbox } from "./ui/checkbox";
+import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "./ui/alert-dialog";
 
 
 export type RemediationState = "idle" | "running" | "success" | "failed";
@@ -38,8 +46,7 @@ type Props = {
   errorByCode: Record<string, string | undefined>;
   bulkRunning: boolean;
 
-  onRemediateAll: () => void;
-  onRemediateOne: (code: string) => void;
+  onRemediateSelected: (codes: string[]) => Promise<void> | void;
   onOpenDetail: (code: string) => void;
 };
 
@@ -99,8 +106,7 @@ export function RemediationModal({
   serverName,
   errorByCode,
   bulkRunning,
-  onRemediateAll,
-  onRemediateOne,
+  onRemediateSelected,
   onOpenDetail,
 }: Props) {
   // 스샷 느낌: 진한 다크 + 얇은 라인
@@ -114,6 +120,10 @@ export function RemediationModal({
     // ✅ 체크 상태
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [selectRunning, setSelectRunning] = useState(false);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [confirmQueue, setConfirmQueue] = useState<string[]>([]);
+  const [confirmIndex, setConfirmIndex] = useState(0);
+  const approvedCodesRef = useRef<string[]>([]);
 
   // 모달 열릴 때/목록 바뀔 때 선택 초기화
   useEffect(() => {
@@ -162,21 +172,64 @@ export function RemediationModal({
     setSelected((prev) => ({ ...prev, [code]: !prev[code] }));
   }, []);
 
-  // ✅ 선택된 것만 조치(순차 실행)
-  const remediateSelected = useCallback(async () => {
-    if (selectedCodes.length === 0) return;
+  const currentConfirmCode = useMemo(
+    () => confirmQueue[confirmIndex] ?? "",
+    [confirmQueue, confirmIndex]
+  );
+  const currentConfirmItem = useMemo(
+    () => items.find((v) => v.code === currentConfirmCode) ?? null,
+    [items, currentConfirmCode]
+  );
 
+  const closeConfirmFlow = useCallback(() => {
+    setConfirmOpen(false);
+    setConfirmQueue([]);
+    setConfirmIndex(0);
+  }, []);
+
+  const runApprovedCodes = useCallback(async (codes: string[]) => {
+    if (codes.length === 0) return;
     try {
       setSelectRunning(true);
-      for (const code of selectedCodes) {
-        const st = stateByCode[code] ?? "idle";
-        if (st === "running") continue;
-        await Promise.resolve(onRemediateOne(code));
-      }
+      await Promise.resolve(onRemediateSelected(codes));
     } finally {
       setSelectRunning(false);
     }
-  }, [selectedCodes, stateByCode, onRemediateOne]);
+  }, [onRemediateSelected]);
+
+  const advanceConfirm = useCallback((approvedCodes: string[]) => {
+    if (confirmIndex + 1 < confirmQueue.length) {
+      setConfirmIndex((idx) => idx + 1);
+      return;
+    }
+    closeConfirmFlow();
+    runApprovedCodes(approvedCodes);
+  }, [confirmIndex, confirmQueue.length, closeConfirmFlow, runApprovedCodes]);
+
+  // ✅ 선택된 것만 조치(순차 실행)
+  const remediateSelected = useCallback(async () => {
+    if (selectedCodes.length === 0) return;
+    const queue = selectedCodes.filter((code) => {
+      const item = items.find((v) => v.code === code);
+      return item && item.status !== "양호";
+    });
+    if (queue.length === 0) return;
+
+    approvedCodesRef.current = [];
+    setConfirmQueue(queue);
+    setConfirmIndex(0);
+    setConfirmOpen(true);
+  }, [selectedCodes, items]);
+
+  const handleConfirmYes = useCallback(() => {
+    if (!currentConfirmCode) return;
+    approvedCodesRef.current = [...approvedCodesRef.current, currentConfirmCode];
+    advanceConfirm(approvedCodesRef.current);
+  }, [currentConfirmCode, advanceConfirm]);
+
+  const handleConfirmNo = useCallback(() => {
+    advanceConfirm(approvedCodesRef.current);
+  }, [advanceConfirm]);
 
   const headerDisabled = bulkRunning || selectRunning;
   const actionDisabled = headerDisabled || selectedCodes.length === 0;
@@ -279,7 +332,7 @@ export function RemediationModal({
 
             <tbody>
               {items.map((v) => {
-                const runState = stateByCode[v.code] ?? "idle";
+                const runState = stateByCode[v.code] ?? stateByCode[v.code.toUpperCase()] ?? "idle";
                 const runUi = runStateUi(runState);
                 const stUi = statusUi(v.status);
                 const sevUi = severityUi(v.severity);
@@ -395,6 +448,59 @@ export function RemediationModal({
           </table>
         </div>
       </DialogContent>
+
+      <AlertDialog
+        open={confirmOpen}
+        onOpenChange={(v) => {
+          if (!v) closeConfirmFlow();
+        }}
+      >
+        <AlertDialogContent className={isDarkMode ? "bg-zinc-950 border-zinc-800 text-gray-200" : ""}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              정말 조치하시겠습니까?
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {confirmQueue.length > 0
+                ? `(${confirmIndex + 1}/${confirmQueue.length}) ${currentConfirmCode}`
+                : ""}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+
+          {currentConfirmItem && (
+            <div className="space-y-2 text-sm">
+              <div>
+                <span className="text-orange-500 mr-2">{currentConfirmItem.code}</span>
+                <span>{currentConfirmItem.title}</span>
+              </div>
+              <div className="text-xs text-gray-500">현재 상태</div>
+              <div className="text-xs rounded border p-2">{currentConfirmItem.currentState}</div>
+              <div className="text-xs text-gray-500">조치 후 기대 상태</div>
+              <div className="text-xs rounded border p-2 text-green-500">{currentConfirmItem.recommendedState}</div>
+              <div className="text-xs text-gray-500">점검/변경 관련 명령</div>
+              <div className="text-xs rounded border p-2 font-mono">{currentConfirmItem.inspectionCode || "-"}</div>
+              <div className="text-xs text-gray-500">예상 영향</div>
+              <div className="text-xs rounded border p-2">{currentConfirmItem.operationalMeaning || "-"}</div>
+            </div>
+          )}
+
+          <AlertDialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={handleConfirmNo}
+            >
+              No
+            </Button>
+            <Button
+              type="button"
+              onClick={handleConfirmYes}
+            >
+              Yes
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </Dialog>
   );
 }

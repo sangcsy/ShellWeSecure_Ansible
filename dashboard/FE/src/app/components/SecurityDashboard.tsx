@@ -491,7 +491,7 @@ export function SecurityDashboard() {
   const isActionDone = (status: string) => {
     const s = (status || "").trim();
     if (!s) return false;
-    if (s === "PENDING" || s === "RUNNING" || s === "진행중" || s === "대기중") return false;
+    if (s === "PENDING" || s === "RUNNING" || s === "진행중" || s === "대기중" || s === "요청중") return false;
     return true;
   };
   const isActionSuccess = (status: string) => {
@@ -535,14 +535,51 @@ export function SecurityDashboard() {
     }
   };
 
-  const handleRemediateOne = async (code: string) => {
-    if (!historyId) return;
-    const normalized = normalizeCode(code);
+  const handleRemediateSelected = async (codes: string[]) => {
+    if (!historyId || codes.length === 0) return;
     const serverName = resolveServerName();
 
-    setRemStateByCode((p) => ({ ...p, [normalized]: "running" }));
-    setRemErrorByCode((p) => ({ ...p, [normalized]: undefined }));
+    const normToRaw = new Map<string, string[]>();
+    for (const raw of codes) {
+      const norm = normalizeCode(raw);
+      const arr = normToRaw.get(norm) ?? [];
+      arr.push(raw);
+      normToRaw.set(norm, arr);
+    }
+    const targets = Array.from(normToRaw.keys());
+    const pending = new Set(targets);
 
+    const applyState = (norm: string, state: RemediationState, error?: string) => {
+      const raws = normToRaw.get(norm) ?? [norm];
+      setRemStateByCode((prev) => {
+        const next = { ...prev, [norm]: state };
+        raws.forEach((r) => {
+          next[r] = state;
+        });
+        return next;
+      });
+      if (error !== undefined) {
+        setRemErrorByCode((prev) => {
+          const next = { ...prev, [norm]: error };
+          raws.forEach((r) => {
+            next[r] = error;
+          });
+          return next;
+        });
+      } else {
+        setRemErrorByCode((prev) => {
+          const next = { ...prev, [norm]: undefined };
+          raws.forEach((r) => {
+            next[r] = undefined;
+          });
+          return next;
+        });
+      }
+    };
+
+    targets.forEach((norm) => applyState(norm, "running"));
+
+    setBulkRunning(true);
     try {
       const runUrl = `/api/v1/action/run?server_name=${encodeURIComponent(serverName)}`;
       const runRes = await fetch(runUrl, {
@@ -551,7 +588,7 @@ export function SecurityDashboard() {
           accept: "application/json",
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ target_codes: [normalized] }),
+        body: JSON.stringify({ target_codes: targets }),
       });
       if (!runRes.ok) {
         const text = await runRes.text().catch(() => "");
@@ -562,50 +599,45 @@ export function SecurityDashboard() {
       const actionHistoryId: string | undefined = runData?.historyId;
       if (!actionHistoryId) throw new Error("action historyId 누락");
 
-      let finished = false;
-      for (let i = 0; i < 90; i++) {
+      for (let i = 0; i < 120; i++) {
         await new Promise((r) => setTimeout(r, 1000));
         const stRes = await fetch(`/api/v1/action/status/${actionHistoryId}`, {
           headers: { accept: "application/json" },
         });
         if (!stRes.ok) continue;
         const stData = await stRes.json();
+        const topStatus = String(stData?.status ?? "").toUpperCase();
         const results = Array.isArray(stData?.results) ? stData.results : [];
-        const target = results.find((r: any) => normalizeCode(r?.CHECK_CODE ?? "") === normalized);
 
-        if (target && isActionDone(target?.ACTION_STATUS ?? "")) {
-          setRemStateByCode((p) => ({
-            ...p,
-            [normalized]: isActionSuccess(target.ACTION_STATUS ?? "") ? "success" : "failed",
-          }));
-          if (!isActionSuccess(target.ACTION_STATUS ?? "")) {
-            setRemErrorByCode((p) => ({
-              ...p,
-              [normalized]: target?.CURRENT_STATE ?? `조치 상태: ${target.ACTION_STATUS}`,
-            }));
+        for (const item of results) {
+          const norm = normalizeCode(item?.CHECK_CODE ?? "");
+          if (!pending.has(norm)) continue;
+          const actionStatus = String(item?.ACTION_STATUS ?? "");
+          if (!isActionDone(actionStatus)) continue;
+
+          if (isActionSuccess(actionStatus)) {
+            applyState(norm, "success");
+          } else {
+            applyState(norm, "failed", item?.CURRENT_STATE ?? `조치 상태: ${actionStatus}`);
           }
-          finished = true;
+          pending.delete(norm);
+        }
+
+        if (pending.size === 0) break;
+
+        if (topStatus === "FAIL" || topStatus === "FAILED" || topStatus === "SUCCESS") {
+          pending.forEach((norm) => applyState(norm, "failed", `최종 상태(${topStatus})에서 결과 미수신`));
+          pending.clear();
           break;
         }
       }
 
-      if (!finished) {
-        setRemStateByCode((p) => ({ ...p, [normalized]: "failed" }));
-        setRemErrorByCode((p) => ({ ...p, [normalized]: "조치 결과 확인 시간 초과" }));
+      if (pending.size > 0) {
+        pending.forEach((norm) => applyState(norm, "failed", "조치 결과 확인 시간 초과"));
       }
     } catch (e: any) {
-      setRemStateByCode((p) => ({ ...p, [normalized]: "failed" }));
-      setRemErrorByCode((p) => ({ ...p, [normalized]: e?.message ?? "조치 실행 실패" }));
-    }
-  };
-
-  const handleRemediateAll = async () => {
-    setBulkRunning(true);
-    try {
-      for (const item of remediationItems) {
-        if (item.status === "양호") continue;
-        await handleRemediateOne(item.code);
-      }
+      const msg = e?.message ?? "조치 실행 실패";
+      targets.forEach((norm) => applyState(norm, "failed", msg));
     } finally {
       setBulkRunning(false);
     }
@@ -1297,8 +1329,7 @@ console.log("Host:", host, "OS:", osType, "Version:", osVersion);
         stateByCode={remStateByCode}
         errorByCode={remErrorByCode}
         bulkRunning={bulkRunning}
-        onRemediateAll={handleRemediateAll}
-        onRemediateOne={handleRemediateOne}
+        onRemediateSelected={handleRemediateSelected}
         onOpenDetail={handleOpenDetailFromRemediation}
       />
     </div>

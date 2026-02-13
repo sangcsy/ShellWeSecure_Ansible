@@ -300,13 +300,16 @@ class HistoryRepository:
         if "RESULTS" in item_result and isinstance(item_result["RESULTS"], list) and len(item_result["RESULTS"]) > 0:
             detail_info = item_result["RESULTS"][0]
 
+        # 상태값이 비어있는 경우(스크립트 출력 이상 등) 방어 처리
+        normalized_status = (item_status or "").strip() or "조치실패"
+
         # 업데이트할 데이터 준비
         new_state_msg = detail_info.get("CURRENT_STATE", "상세 정보 없음")
         timestamp = item_result.get("TIMESTAMP", "")
 
         if target_idx != -1:
             # A. 이미 목록에 있으면 -> 해당 인덱스의 값을 갱신 (PENDING -> SUCCESS/FAIL)
-            results[target_idx]["ACTION_STATUS"] = item_status   # 상태 변경
+            results[target_idx]["ACTION_STATUS"] = normalized_status   # 상태 변경
             results[target_idx]["CURRENT_STATE"] = new_state_msg # 메시지 변경
             results[target_idx]["TIMESTAMP"] = timestamp         # 시간 기록
             
@@ -316,7 +319,7 @@ class HistoryRepository:
             # B. 목록에 없으면 -> 새로 추가 (혹시 모를 예외 상황)
             new_item = {
                 "CHECK_CODE": code,
-                "ACTION_STATUS": item_status,
+                "ACTION_STATUS": normalized_status,
                 "CURRENT_STATE": new_state_msg,
                 "TIMESTAMP": timestamp
             }
@@ -326,6 +329,14 @@ class HistoryRepository:
         # 3. 변경된 리스트 다시 저장
         # ✅ [수정 3] 소문자 키 'results'에 저장
         data["results"] = results
+
+        # 4. 전체 완료 여부에 따라 상세 파일 status 갱신
+        DONE_STATUSES = {"조치완료", "조치불필요", "조치실패", "롤백완료", "SUCCESS", "FAIL", "FAILED"}
+        if results and all((r.get("ACTION_STATUS") or "").strip() in DONE_STATUSES for r in results):
+            data["status"] = "SUCCESS"
+        else:
+            data["status"] = "RUNNING"
+
         self._save_json(detail_file, data)
 
     # ----------------------------------------------------------------

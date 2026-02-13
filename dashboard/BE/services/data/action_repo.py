@@ -32,9 +32,10 @@ class ActionRepository:
             # 데이터 파싱
             results = data.get("results", [])
             target_count = data.get("target_count", 0) # 시작 시 설정된 전체 조치 개수
+            done_statuses = {"조치완료", "조치불필요", "조치실패", "롤백완료", "SUCCESS", "FAIL", "FAILED"}
             completed_items = [
                 r for r in results 
-                if r.get("ACTION_STATUS") == "SUCCESS"
+                if (r.get("ACTION_STATUS") or "").strip() in done_statuses
             ]
             current_count = len(completed_items)
             
@@ -43,10 +44,15 @@ class ActionRepository:
             if target_count > 0:
                 percent = round((current_count / target_count) * 100, 1)
 
+            # 상태 계산: 상세 파일 status가 RUNNING이어도 항목이 모두 끝나면 SUCCESS로 간주
+            status = data.get("status", "UNKNOWN")
+            if target_count > 0 and current_count >= target_count:
+                status = "SUCCESS"
+
             # 응답 객체 생성
             return ActionStatusResponse(
                 historyId=data.get("id"),
-                status=data.get("status", "UNKNOWN"),
+                status=status,
                 serverName=data.get("server_name", "Unknown"),
                 progress=ActionProgress(
                     current=current_count,
