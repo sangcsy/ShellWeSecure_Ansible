@@ -165,6 +165,26 @@ const fetchStatus = useCallback(async () => {
   }
 }, []);
 
+
+// ✅ [NEW] 최근 진단이력(왼쪽) 자동 폴링
+useEffect(() => {
+  const hasRunning = statusList.some((h) => h.status === "진행중");
+  if (!hasRunning) return;
+
+  const startedAt = Date.now();
+  const id = setInterval(() => {
+    // 60초 지나면 폴링 종료(원하는 시간으로 조절)
+    if (Date.now() - startedAt > 60_000) {
+      clearInterval(id);
+      return;
+    }
+    fetchStatus().catch(() => {});
+  }, 1500);
+
+  return () => clearInterval(id);
+}, [statusList, fetchStatus]);
+
+
 useEffect(() => {
   fetchStatus();
 }, [fetchStatus]);
@@ -231,8 +251,11 @@ useEffect(() => {
   const handleScanServer = async (serverName: string) => {
     try {
       setBusyServerId(serverName);
-      await props.onScanServer?.(serverName);  // 진단 실행
-      await fetchStatus();                  // ✅ 왼쪽 최신상태 갱신
+      await props.onScanServer?.(serverName);
+
+      // ✅ 즉시 1번 갱신 + 2초 뒤 한 번 더
+      await fetchStatus();
+      setTimeout(() => { fetchStatus().catch(() => {}); }, 2000);
     } finally {
       setBusyServerId(null);
     }
@@ -243,11 +266,14 @@ useEffect(() => {
     try {
       setBusyAll(true);
       await props.onScanAll?.();
-      await fetchStatus();                  // ✅ 전체 진단 후 갱신
+
+      await fetchStatus();
+      setTimeout(() => { fetchStatus().catch(() => {}); }, 2000);
     } finally {
       setBusyAll(false);
     }
   };
+
 
 
   return (
