@@ -354,10 +354,10 @@ const getAreaByUCode = (code: unknown): string => {
   const u = normalizeUCode(code);
   const n = Number(u.replace("U-", ""));
 
-  if (n >= 1 && n <= 13) return "계정관리";
+  if (n >= 1 && n <= 13) return "계정 관리";
   if (n >= 14 && n <= 33) return "파일 및 디렉토리 관리";
   if (n >= 34 && n <= 63) return "서비스 관리";
-  if (n >= 64 && n <= 67) return "패치관리";
+  if (n >= 64 && n <= 67) return "패치 관리";
 
   return "기타";
 };
@@ -703,39 +703,40 @@ export function SecurityDashboard() {
       }
 
       const workbook = new ExcelJS.Workbook();
+      workbook.creator = "AutoEver";
+      workbook.created = new Date();
       const worksheet = workbook.addWorksheet("보안점검결과", {
-        views: [{ state: "frozen", ySplit: 5 }],
+        views: [{ state: "frozen", ySplit: 9 }],
       });
 
       // =========================
-// (1) 대상정보 값 매핑
-// =========================
-const host = currentServer?.name ?? "알 수 없음";
+      // (1) 대상정보 값 매핑
+      // =========================
+      const host = currentServer?.name ?? "알 수 없음";
 
-// OS와 버전 분리
-const osFullText = currentServer?.os ?? "알 수 없음";
-let osType = osFullText;
-let osVersion = "";
-
-// "Ubuntu 22.04" 형식에서 OS명과 버전 분리
-const osMatch = osFullText.match(/^([A-Za-z]+)\s+(.+)$/);
-if (osMatch) {
-  osType = osMatch[1];    // "Ubuntu"
-  osVersion = osMatch[2];  // "22.04"
-}
+      const osFullText = currentServer?.os ?? "알 수 없음";
+      let osType = osFullText;
+      const osMatch = osFullText.match(/^([A-Za-z]+)\s+(.+)$/);
+      if (osMatch) {
+        osType = osMatch[1];
+      }
+      const now = new Date();
+      const pad2 = (n: number) => String(n).padStart(2, "0");
+      const scanDateTime = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())} ${pad2(now.getHours())}:${pad2(now.getMinutes())}:${pad2(now.getSeconds())}`;
+      const tsCompact = `${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}_${pad2(now.getHours())}${pad2(now.getMinutes())}${pad2(now.getSeconds())}`;
 
       // =========================
       // (2) 컬럼 정의
       // =========================
       worksheet.columns = [
-        { key: "category", width: 13 },
+        { key: "category", width: 15 },
         { key: "code", width: 7 },
-        { key: "title", width: 22 },
-        { key: "baseline", width: 38 },
-        { key: "current", width: 28 },
-        { key: "status", width: 8 },
-        { key: "implementationCheck", width: 10 },
-        { key: "finalGood", width: 8 },
+        { key: "title", width: 26 },
+        { key: "baseline", width: 36 },
+        { key: "current", width: 38 },
+        { key: "status", width: 10 },
+        { key: "implementationCheck", width: 11 },
+        { key: "finalGood", width: 9 },
       ];
 
       worksheet.pageSetup = {
@@ -744,32 +745,70 @@ if (osMatch) {
         fitToPage: true,
         fitToWidth: 1,
         fitToHeight: 0,
+        margins: {
+          left: 0.3,
+          right: 0.3,
+          top: 0.5,
+          bottom: 0.5,
+          header: 0.2,
+          footer: 0.2,
+        },
       };
 
       // =========================
       // 스타일/헬퍼
       // =========================
-      const BORDER = "FF2563EB";
-      const TEXT = "FF0F172A";
-      const BG = "FFFFFFFF";
-      const LABEL_BG = "FFF1F5F9";
+      const COLOR = {
+        border: "FFCBD5E1",
+        text: "FF0F172A",
+        mutedText: "FF64748B",
+        white: "FFFFFFFF",
+        titleBg: "FF0F172A",
+        titleText: "FFF8FAFC",
+        sectionBg: "FF334155",
+        labelBg: "FFF8FAFC",
+        altRowBg: "FFF8FAFC",
+        goodBg: "FFDCFCE7",
+        goodText: "FF166534",
+        weakBg: "FFFEE2E2",
+        weakText: "FF991B1B",
+        manualBg: "FFFEF9C3",
+        manualText: "FF854D0E",
+        naBg: "FFE5E7EB",
+        naText: "FF374151",
+        metaBg: "FFEEF2FF",
+        runningBg: "FFE0F2FE",
+        runningText: "FF0C4A6E",
+      };
 
       const setCellStyle = (
         cell: ExcelJS.Cell,
-        opts?: { bold?: boolean; bg?: string; center?: boolean }
+        opts?: {
+          bold?: boolean;
+          bg?: string;
+          color?: string;
+          size?: number;
+          center?: boolean;
+          middle?: boolean;
+        }
       ) => {
-        cell.font = { bold: !!opts?.bold, color: { argb: TEXT } };
+        cell.font = {
+          name: "Malgun Gothic",
+          bold: !!opts?.bold,
+          size: opts?.size ?? 10,
+          color: { argb: opts?.color ?? COLOR.text },
+        };
         cell.alignment = {
-          vertical: "middle",
+          vertical: opts?.middle === false ? "top" : "middle",
           horizontal: opts?.center ? "center" : "left",
           wrapText: true,
         };
-        cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: opts?.bg ?? BG } };
+        cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: opts?.bg ?? COLOR.white } };
         cell.border = {
-          top: { style: "medium", color: { argb: BORDER } },
-          left: { style: "medium", color: { argb: BORDER } },
-          bottom: { style: "medium", color: { argb: BORDER } },
-          right: { style: "medium", color: { argb: BORDER } },
+          top: { style: "thin", color: { argb: COLOR.border } },
+          left: { style: "thin", color: { argb: COLOR.border } },
+          bottom: { style: "thin", color: { argb: COLOR.border } },
+          right: { style: "thin", color: { argb: COLOR.border } },
         };
       };
 
@@ -784,10 +823,10 @@ if (osMatch) {
           for (let c = c1; c <= c2; c++) {
             const cell = ws.getCell(r, c);
             cell.border = {
-              top: { style: "medium", color: { argb: BORDER } },
-              left: { style: "medium", color: { argb: BORDER } },
-              bottom: { style: "medium", color: { argb: BORDER } },
-              right: { style: "medium", color: { argb: BORDER } },
+              top: { style: "thin", color: { argb: COLOR.border } },
+              left: { style: "thin", color: { argb: COLOR.border } },
+              bottom: { style: "thin", color: { argb: COLOR.border } },
+              right: { style: "thin", color: { argb: COLOR.border } },
             };
           }
         }
@@ -802,82 +841,236 @@ if (osMatch) {
         for (let r = startRow; r <= endRow; r++) {
           const cell = ws.getCell(r, col);
           cell.border = {
-            top: { style: "medium", color: { argb: BORDER } },
-            left: { style: "medium", color: { argb: BORDER } },
-            bottom: { style: "medium", color: { argb: BORDER } },
-            right: { style: "medium", color: { argb: BORDER } },
+            top: { style: "thin", color: { argb: COLOR.border } },
+            left: { style: "thin", color: { argb: COLOR.border } },
+            bottom: { style: "thin", color: { argb: COLOR.border } },
+            right: { style: "thin", color: { argb: COLOR.border } },
           };
         }
       };
 
+      const wrapLongTextForExcel = (value: unknown, colWidth: number) => {
+        const raw = String(value ?? "");
+        if (!raw) return "";
+        const normalized = raw.replace(/\r\n/g, "\n");
+        const limit = Math.max(10, Math.floor((colWidth - 1) * 1.5));
+        const wrappedLines: string[] = [];
+
+        for (const line of normalized.split("\n")) {
+          if (!line) {
+            wrappedLines.push("");
+            continue;
+          }
+          let chunk = "";
+          let units = 0;
+          for (const ch of Array.from(line)) {
+            const u = /[\u0000-\u007f]/.test(ch) ? 1 : 2;
+            if (units + u > limit) {
+              wrappedLines.push(chunk);
+              chunk = ch;
+              units = u;
+            } else {
+              chunk += ch;
+              units += u;
+            }
+          }
+          wrappedLines.push(chunk);
+        }
+        return wrappedLines.join("\n");
+      };
+
+      const countWrappedLines = (value: string) => {
+        if (!value) return 1;
+        return value.split("\n").length;
+      };
+
+      const getRemediationDisplay = (code: string) => {
+        const state = remStateByCode[code] ?? "idle";
+        if (state === "success") return { label: "완료", bg: COLOR.goodBg, color: COLOR.goodText };
+        if (state === "failed") return { label: "실패", bg: COLOR.weakBg, color: COLOR.weakText };
+        if (state === "running") return { label: "진행중", bg: COLOR.runningBg, color: COLOR.runningText };
+        return { label: "미이행", bg: COLOR.naBg, color: COLOR.naText };
+      };
+
+      const getConsultDisplay = (status: Status, actionable: boolean, code: string) => {
+        const state = remStateByCode[code] ?? "idle";
+        if (!actionable) return { label: "자동조치 비대상", bg: COLOR.naBg, color: COLOR.naText };
+        if (status === "취약") {
+          if (state === "success") return { label: "협의 완료", bg: COLOR.goodBg, color: COLOR.goodText };
+          if (state === "running") return { label: "협의 진행중", bg: COLOR.runningBg, color: COLOR.runningText };
+          if (state === "failed") return { label: "재협의 필요", bg: COLOR.weakBg, color: COLOR.weakText };
+          return { label: "협의 필요", bg: COLOR.manualBg, color: COLOR.manualText };
+        }
+        if (status === "수동 확인 필요") return { label: "검토 필요", bg: COLOR.manualBg, color: COLOR.manualText };
+        if (status === "양호") return { label: "협의 불필요", bg: COLOR.goodBg, color: COLOR.goodText };
+        return { label: "판단 필요", bg: COLOR.naBg, color: COLOR.naText };
+      };
+
       // =========================
-      // (3) "대상정보" 블록 (A1~H3)
+      // (3) 헤더 + "대상정보" 블록 (A1~H5)
       // =========================
-      worksheet.getRow(1).height = 22;
-      worksheet.getRow(2).height = 22;
+      worksheet.getRow(1).height = 28;
+      worksheet.getRow(2).height = 8;
       worksheet.getRow(3).height = 22;
+      worksheet.getRow(4).height = 22;
+      worksheet.getRow(5).height = 30;
+      worksheet.getRow(6).height = 8;
+      worksheet.getRow(7).height = 22;
+      worksheet.getRow(8).height = 8;
 
-      worksheet.mergeCells("A1:A3");
-      worksheet.mergeCells("C1:D1");
-      worksheet.mergeCells("C2:D2");
+      worksheet.mergeCells("A1:H1");
+      worksheet.getCell("A1").value = "자동화 보안 점검 결과 보고서";
+      setCellStyle(worksheet.getCell("A1"), {
+        bold: true,
+        bg: COLOR.titleBg,
+        color: COLOR.titleText,
+        size: 14,
+        center: true,
+      });
+      applyRangeBorder(worksheet, 1, 1, 1, 8);
+
+      worksheet.mergeCells("A3:B3");
       worksheet.mergeCells("C3:D3");
-      worksheet.mergeCells("F1:H1");
-      worksheet.mergeCells("F2:H2");
-      worksheet.mergeCells("F3:H3");
+      worksheet.mergeCells("E3:F3");
+      worksheet.mergeCells("G3:H3");
+      worksheet.mergeCells("A4:B4");
+      worksheet.mergeCells("C4:D4");
+      worksheet.mergeCells("E4:F4");
+      worksheet.mergeCells("G4:H4");
+      worksheet.mergeCells("A5:B5");
+      worksheet.mergeCells("C5:D5");
+      worksheet.mergeCells("E5:F5");
+      worksheet.mergeCells("G5:H5");
 
-      worksheet.getCell("A1").value = "대상정보";
+      worksheet.getCell("A3").value = "점검 대상";
+      worksheet.getCell("C3").value = host;
+      worksheet.getCell("E3").value = "IP";
+      worksheet.getCell("G3").value = currentServer?.ip ?? "-";
 
-      // 왼쪽
-      worksheet.getCell("B1").value = "Host";
-      worksheet.getCell("C1").value = host;
-      worksheet.getCell("B2").value = "IP";
-      worksheet.getCell("C2").value = currentServer?.ip ?? "";
-      worksheet.getCell("B3").value = "업무명";
-      worksheet.getCell("C3").value = "";
+      const severityWeight: Record<Severity, number> = {
+        critical: 5,
+        high: 5,
+        medium: 3,
+        low: 1,
+      };
+      const totalRiskScore = sourceVulnerabilities.reduce(
+        (acc, v) => acc + (severityWeight[v.severity] ?? 1),
+        0
+      );
+      const detectedRiskScore = sourceVulnerabilities
+        .filter((v) => v.status === "취약")
+        .reduce((acc, v) => acc + (severityWeight[v.severity] ?? 1), 0);
+      const securityScore = totalRiskScore > 0
+        ? Math.max(0, Math.min(100, ((totalRiskScore - detectedRiskScore) / totalRiskScore) * 100))
+        : 100;
+      const securityLevel = securityScore >= 90 ? "높음" : securityScore >= 70 ? "보통" : "낮음";
+      const securityLabel = `${securityLevel} (${securityScore.toFixed(1)}점)`;
+      worksheet.getCell("A4").value = "이력 ID";
+      worksheet.getCell("C4").value = historyId ?? "-";
+      worksheet.getCell("E4").value = "생성 일시";
+      worksheet.getCell("G4").value = scanDateTime;
+      worksheet.getCell("A5").value = "운영체제";
+      worksheet.getCell("C5").value = osType;
+      worksheet.getCell("E5").value = "보안 수준";
+      worksheet.getCell("G5").value = securityLabel;
+      worksheet.getCell("G5").note = {
+        texts: [
+          { font: { bold: true, size: 9, name: "Malgun Gothic" }, text: "보안수준 계산기준\n" },
+          { font: { size: 8, name: "Malgun Gothic" }, text: "점수=((전체위험-취약위험)/전체위험)×100\n" },
+          { font: { size: 8, name: "Malgun Gothic" }, text: "전체(취약)위험: 전체(취약) 항목 가중치 합 (가중치: 높음5 / 보통3 / 낮음1)" },
+        ],
+        margins: {
+          insetmode: "custom",
+          inset: [0.08, 0.08, 0.12, 0.12],
+        },
+        editAs: "twoCells",
+      };
 
-      // 오른쪽
-      worksheet.getCell("E1").value = "OS";
-      worksheet.getCell("F1").value = osType;
-      worksheet.getCell("E2").value = "VERSION";
-      worksheet.getCell("F2").value = osVersion;
-      worksheet.getCell("E3").value = "담당자";
-      worksheet.getCell("F3").value = "";
-
-      // 스타일
-      setCellStyle(worksheet.getCell("A1"), { bold: true, bg: LABEL_BG, center: true });
-
-      ["B1", "B2", "B3", "E1", "E2", "E3"].forEach((addr) => {
-        setCellStyle(worksheet.getCell(addr), { bold: true, bg: LABEL_BG, center: true });
+      ["A3", "E3", "A4", "E4", "A5", "E5"].forEach((addr) => {
+        setCellStyle(worksheet.getCell(addr), {
+          bold: true,
+          bg: COLOR.sectionBg,
+          color: COLOR.titleText,
+          center: true,
+        });
       });
 
-      ["C1", "C2", "C3", "F1", "F2", "F3"].forEach((addr) => {
-        setCellStyle(worksheet.getCell(addr), { bold: false, bg: BG, center: false });
+      ["C3", "G3", "C4", "G4", "C5", "G5"].forEach((addr) => {
+        setCellStyle(worksheet.getCell(addr), {
+          bold: true,
+          bg: COLOR.labelBg,
+          color: COLOR.mutedText,
+        });
       });
-
-      applyRangeBorder(worksheet, 1, 1, 3, 8);
+      worksheet.getCell("G4").alignment = {
+        vertical: "middle",
+        horizontal: "left",
+        wrapText: false,
+      };
+      applyRangeBorder(worksheet, 3, 1, 5, 8);
 
       // =========================
-      // (4) 테이블 헤더를 5행에 작성
+      // (4) 요약 블록 (A7~H8)
       // =========================
-      worksheet.getRow(4).height = 6;
+      const totalCountInView = filteredVulnerabilities.length;
+      const vulnerableInView = filteredVulnerabilities.filter((v) => v.status === "취약").length;
+      const goodInView = filteredVulnerabilities.filter((v) => v.status === "양호").length;
+      const manualInView = filteredVulnerabilities.filter((v) => v.status === "수동 확인 필요").length;
+      const naInView = filteredVulnerabilities.filter((v) => v.status === "점검 불가").length;
 
-      const tableHeaderRowIndex = 5;
+      worksheet.mergeCells("A7:B7");
+      worksheet.mergeCells("C7:H7");
+
+      worksheet.getCell("A7").value = "요약";
+      worksheet.getCell("C7").value = `내보낸 항목: ${totalCountInView}  |  취약: ${vulnerableInView}  |  양호: ${goodInView}  |  수동 확인: ${manualInView}  |  점검 불가: ${naInView}`;
+
+      setCellStyle(worksheet.getCell("A7"), {
+        bold: true,
+        bg: COLOR.sectionBg,
+        color: COLOR.titleText,
+        center: true,
+      });
+      setCellStyle(worksheet.getCell("C7"), {
+        bold: true,
+        bg: COLOR.metaBg,
+        color: COLOR.text,
+        center: false,
+      });
+      applyRangeBorder(worksheet, 7, 1, 7, 8);
+
+      // =========================
+      // (5) 테이블 헤더를 9행에 작성
+      // =========================
+      const tableHeaderRowIndex = 9;
       const headerRow = worksheet.getRow(tableHeaderRowIndex);
-      headerRow.height = 22;
+      headerRow.height = 24;
 
-      const headers = ["점검영역", "코드", "항목명", "기준상태", "현재상태", "결과", "이행점검", "양호"];
+      const headers = ["점검 영역", "코드", "항목명", "기준 상태", "현재 상태", "결과", "조치 협의", "이행 점검"];
       headers.forEach((h, i) => {
         const cell = headerRow.getCell(i + 1);
         cell.value = h;
-        setCellStyle(cell, { bold: true, bg: BG, center: true });
+        setCellStyle(cell, {
+          bold: true,
+          bg: COLOR.titleBg,
+          color: COLOR.titleText,
+          center: true,
+        });
       });
+      worksheet.autoFilter = {
+        from: { row: tableHeaderRowIndex, column: 1 },
+        to: { row: tableHeaderRowIndex, column: 8 },
+      };
+      (worksheet.pageSetup as any).printTitlesRow = `${tableHeaderRowIndex}:${tableHeaderRowIndex}`;
+      worksheet.headerFooter = {
+        oddFooter: `&LAutoEver 보안점검&R생성 ${scanDateTime}  |  페이지 &P/&N`,
+      };
 
       // =========================
-      // (5) 결과 데이터를 6행부터 추가
+      // (6) 결과 데이터를 10행부터 추가
       // =========================
-      const startRow = 6;
-      
-      // 코드 순으로 정렬
+      const startRow = 10;
+
+      // 코드 순 정렬
       const sortedVulnerabilities = [...filteredVulnerabilities].sort((a, b) =>
         normalizeUCode(a.code).localeCompare(normalizeUCode(b.code))
       );
@@ -886,28 +1079,113 @@ if (osMatch) {
 
       for (const vuln of sortedVulnerabilities) {
         const row = worksheet.getRow(rowIdx);
+        const isAltRow = rowIdx % 2 === 0;
+        const rowBg = isAltRow ? COLOR.white : COLOR.altRowBg;
 
         row.getCell(1).value = getAreaByUCode(vuln.code);
         row.getCell(2).value = normalizeUCode(vuln.code);
-        row.getCell(3).value = vuln.title;
-        row.getCell(4).value = getBaseline(vuln.code);
-        row.getCell(5).value = vuln.currentState;
-        row.getCell(6).value = vuln.status;
-        row.getCell(7).value = "";
-        row.getCell(8).value = "";
+        const titleText = wrapLongTextForExcel(vuln.title, worksheet.getColumn(3).width ?? 26);
+        const baselineText = wrapLongTextForExcel(getBaseline(vuln.code), worksheet.getColumn(4).width ?? 40);
+        const currentText = wrapLongTextForExcel(vuln.currentState, worksheet.getColumn(5).width ?? 34);
 
-        row.height = 40;
+        row.getCell(3).value = titleText;
+        row.getCell(4).value = baselineText;
+        row.getCell(5).value = currentText;
+        row.getCell(6).value = vuln.status;
+        const normCode = normalizeUCode(vuln.code);
+        const consult = getConsultDisplay(vuln.status, ACTIONABLE_SET.has(normCode), normCode);
+        const remediation = getRemediationDisplay(normCode);
+        row.getCell(7).value = consult.label;
+        row.getCell(8).value = remediation.label;
         for (let c = 1; c <= 8; c++) {
           const cell = row.getCell(c);
-          setCellStyle(cell, { bg: BG, center: c === 2 || c === 6 || c === 7 || c === 8 });
+          setCellStyle(cell, {
+            bg: rowBg,
+            center: c === 2 || c === 6 || c === 7 || c === 8,
+            middle: c !== 3 && c !== 4 && c !== 5,
+          });
         }
+
+        const titleLines = countWrappedLines(titleText);
+        const baselineLines = countWrappedLines(baselineText);
+        const currentLines = countWrappedLines(currentText);
+        const requiredLines = Math.max(1, titleLines, baselineLines, currentLines);
+        row.height = Math.max(48, requiredLines * 24 + 14);
+
+        const statusCell = row.getCell(6);
+        const codeCell = row.getCell(2);
+        if (vuln.status === "양호") {
+          setCellStyle(statusCell, {
+            bold: true,
+            bg: COLOR.goodBg,
+            color: COLOR.goodText,
+            center: true,
+          });
+          setCellStyle(codeCell, {
+            bold: true,
+            bg: rowBg,
+            color: COLOR.goodText,
+            center: true,
+          });
+        } else if (vuln.status === "취약") {
+          setCellStyle(statusCell, {
+            bold: true,
+            bg: COLOR.weakBg,
+            color: COLOR.weakText,
+            center: true,
+          });
+          setCellStyle(codeCell, {
+            bold: true,
+            bg: rowBg,
+            color: COLOR.weakText,
+            center: true,
+          });
+        } else if (vuln.status === "수동 확인 필요") {
+          setCellStyle(statusCell, {
+            bold: true,
+            bg: COLOR.manualBg,
+            color: COLOR.manualText,
+            center: true,
+          });
+          setCellStyle(codeCell, {
+            bold: true,
+            bg: rowBg,
+            color: COLOR.manualText,
+            center: true,
+          });
+        } else {
+          setCellStyle(statusCell, {
+            bold: true,
+            bg: COLOR.naBg,
+            color: COLOR.naText,
+            center: true,
+          });
+          setCellStyle(codeCell, {
+            bold: true,
+            bg: rowBg,
+            color: COLOR.naText,
+            center: true,
+          });
+        }
+        setCellStyle(row.getCell(7), {
+          bold: true,
+          bg: consult.bg,
+          color: consult.color,
+          center: true,
+        });
+        setCellStyle(row.getCell(8), {
+          bold: true,
+          bg: remediation.bg,
+          color: remediation.color,
+          center: true,
+        });
 
         if (row.commit) row.commit();
         rowIdx++;
       }
 
       // =========================
-      // (6) 점검영역 병합
+      // (7) 점검영역 병합
       // =========================
       const CATEGORY_COL = 1;
       const firstDataRow = startRow;
@@ -933,10 +1211,427 @@ if (osMatch) {
           worksheet.mergeCells(mergeStartRow, CATEGORY_COL, rowIdx - 1, CATEGORY_COL);
           applyMergedBorder(worksheet, mergeStartRow, rowIdx - 1, CATEGORY_COL);
         }
+
+        for (let r = firstDataRow; r < rowIdx; r++) {
+          const cell = worksheet.getCell(r, CATEGORY_COL);
+          cell.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
+          cell.font = { name: "Malgun Gothic", bold: true, size: 10, color: { argb: COLOR.text } };
+        }
       }
+      (worksheet.pageSetup as any).printArea = `A1:H${Math.max(tableHeaderRowIndex, rowIdx - 1)}`;
 
       // =========================
-      // (7) 다운로드
+      // (8) 취약 항목 전용 시트
+      // =========================
+      const vulnerableWorksheet = workbook.addWorksheet("취약항목", {
+        views: [{ state: "frozen", ySplit: 6 }],
+      });
+      vulnerableWorksheet.columns = worksheet.columns;
+      vulnerableWorksheet.pageSetup = {
+        paperSize: 9,
+        orientation: "landscape",
+        fitToPage: true,
+        fitToWidth: 1,
+        fitToHeight: 0,
+        margins: {
+          left: 0.3,
+          right: 0.3,
+          top: 0.5,
+          bottom: 0.5,
+          header: 0.2,
+          footer: 0.2,
+        },
+      };
+
+      vulnerableWorksheet.getRow(1).height = 28;
+      vulnerableWorksheet.getRow(2).height = 8;
+      vulnerableWorksheet.getRow(3).height = 22;
+      vulnerableWorksheet.getRow(4).height = 22;
+      vulnerableWorksheet.getRow(5).height = 8;
+
+      vulnerableWorksheet.mergeCells("A1:H1");
+      vulnerableWorksheet.getCell("A1").value = "자동화 보안 점검 결과 보고서 (취약 항목)";
+      setCellStyle(vulnerableWorksheet.getCell("A1"), {
+        bold: true,
+        bg: COLOR.titleBg,
+        color: COLOR.titleText,
+        size: 14,
+        center: true,
+      });
+      applyRangeBorder(vulnerableWorksheet, 1, 1, 1, 8);
+
+      vulnerableWorksheet.mergeCells("A3:B3");
+      vulnerableWorksheet.mergeCells("C3:D3");
+      vulnerableWorksheet.mergeCells("E3:F3");
+      vulnerableWorksheet.mergeCells("G3:H3");
+      vulnerableWorksheet.mergeCells("A4:B4");
+      vulnerableWorksheet.mergeCells("C4:D4");
+      vulnerableWorksheet.mergeCells("E4:F4");
+      vulnerableWorksheet.mergeCells("G4:H4");
+      vulnerableWorksheet.getCell("A3").value = "점검 대상";
+      vulnerableWorksheet.getCell("C3").value = host;
+      vulnerableWorksheet.getCell("E3").value = "이력 ID";
+      vulnerableWorksheet.getCell("G3").value = historyId ?? "-";
+      vulnerableWorksheet.getCell("A4").value = "생성 일시";
+      vulnerableWorksheet.getCell("C4").value = scanDateTime;
+      vulnerableWorksheet.getCell("E4").value = "취약 항목 수";
+      const vulnerableOnly = sortedVulnerabilities.filter((v) => v.status === "취약");
+      vulnerableWorksheet.getCell("G4").value = String(vulnerableOnly.length);
+
+      ["A3", "E3", "A4", "E4"].forEach((addr) => {
+        setCellStyle(vulnerableWorksheet.getCell(addr), {
+          bold: true,
+          bg: COLOR.sectionBg,
+          color: COLOR.titleText,
+          center: true,
+        });
+      });
+      ["C3", "G3", "C4", "G4"].forEach((addr) => {
+        setCellStyle(vulnerableWorksheet.getCell(addr), {
+          bold: true,
+          bg: COLOR.labelBg,
+          color: COLOR.mutedText,
+        });
+      });
+      vulnerableWorksheet.getCell("C4").alignment = {
+        vertical: "middle",
+        horizontal: "left",
+        wrapText: false,
+      };
+      applyRangeBorder(vulnerableWorksheet, 3, 1, 4, 8);
+
+      const vulnerableHeaderRowIndex = 6;
+      const vulnerableHeaderRow = vulnerableWorksheet.getRow(vulnerableHeaderRowIndex);
+      vulnerableHeaderRow.height = 24;
+      const vulnerableHeaders = ["점검 영역", "코드", "항목명", "기준 상태", "현재 상태", "결과", "조치 협의", "이행 점검"];
+      vulnerableHeaders.forEach((h, i) => {
+        const cell = vulnerableHeaderRow.getCell(i + 1);
+        cell.value = h;
+        setCellStyle(cell, {
+          bold: true,
+          bg: COLOR.titleBg,
+          color: COLOR.titleText,
+          center: true,
+        });
+      });
+      vulnerableWorksheet.autoFilter = {
+        from: { row: vulnerableHeaderRowIndex, column: 1 },
+        to: { row: vulnerableHeaderRowIndex, column: 8 },
+      };
+      (vulnerableWorksheet.pageSetup as any).printTitlesRow = `${vulnerableHeaderRowIndex}:${vulnerableHeaderRowIndex}`;
+      vulnerableWorksheet.headerFooter = {
+        oddFooter: `&LAutoEver 취약항목&R생성 ${scanDateTime}  |  페이지 &P/&N`,
+      };
+
+      let vulnerableRowIdx = vulnerableHeaderRowIndex + 1;
+      for (const vuln of vulnerableOnly) {
+        const row = vulnerableWorksheet.getRow(vulnerableRowIdx);
+        const isAltRow = vulnerableRowIdx % 2 === 0;
+        const rowBg = isAltRow ? COLOR.white : COLOR.altRowBg;
+        const normCode = normalizeUCode(vuln.code);
+        const consult = getConsultDisplay(vuln.status, ACTIONABLE_SET.has(normCode), normCode);
+        const remediation = getRemediationDisplay(normCode);
+        const titleText = wrapLongTextForExcel(vuln.title, vulnerableWorksheet.getColumn(3).width ?? 26);
+        const baselineText = wrapLongTextForExcel(getBaseline(vuln.code), vulnerableWorksheet.getColumn(4).width ?? 40);
+        const currentText = wrapLongTextForExcel(vuln.currentState, vulnerableWorksheet.getColumn(5).width ?? 34);
+
+        row.getCell(1).value = getAreaByUCode(vuln.code);
+        row.getCell(2).value = normCode;
+        row.getCell(3).value = titleText;
+        row.getCell(4).value = baselineText;
+        row.getCell(5).value = currentText;
+        row.getCell(6).value = vuln.status;
+        row.getCell(7).value = consult.label;
+        row.getCell(8).value = remediation.label;
+
+        for (let c = 1; c <= 8; c++) {
+          const cell = row.getCell(c);
+          setCellStyle(cell, {
+            bg: rowBg,
+            center: c === 2 || c === 6 || c === 7 || c === 8,
+            middle: c !== 3 && c !== 4 && c !== 5,
+          });
+        }
+        const titleLines = countWrappedLines(titleText);
+        const baselineLines = countWrappedLines(baselineText);
+        const currentLines = countWrappedLines(currentText);
+        const requiredLines = Math.max(1, titleLines, baselineLines, currentLines);
+        row.height = Math.max(48, requiredLines * 24 + 14);
+
+        setCellStyle(row.getCell(2), {
+          bold: true,
+          bg: rowBg,
+          color: COLOR.weakText,
+          center: true,
+        });
+        setCellStyle(row.getCell(6), {
+          bold: true,
+          bg: COLOR.weakBg,
+          color: COLOR.weakText,
+          center: true,
+        });
+        setCellStyle(row.getCell(7), {
+          bold: true,
+          bg: consult.bg,
+          color: consult.color,
+          center: true,
+        });
+        setCellStyle(row.getCell(8), {
+          bold: true,
+          bg: remediation.bg,
+          color: remediation.color,
+          center: true,
+        });
+        vulnerableRowIdx++;
+      }
+
+      const vulnerableFirstDataRow = vulnerableHeaderRowIndex + 1;
+      if (vulnerableRowIdx > vulnerableFirstDataRow) {
+        let mergeStartRow = vulnerableFirstDataRow;
+        let prevValue = vulnerableWorksheet.getCell(mergeStartRow, CATEGORY_COL).value;
+        for (let r = vulnerableFirstDataRow + 1; r < vulnerableRowIdx; r++) {
+          const curValue = vulnerableWorksheet.getCell(r, CATEGORY_COL).value;
+          if (curValue !== prevValue) {
+            if (r - 1 > mergeStartRow) {
+              vulnerableWorksheet.mergeCells(mergeStartRow, CATEGORY_COL, r - 1, CATEGORY_COL);
+              applyMergedBorder(vulnerableWorksheet, mergeStartRow, r - 1, CATEGORY_COL);
+            }
+            mergeStartRow = r;
+            prevValue = curValue;
+          }
+        }
+        if (vulnerableRowIdx - 1 > mergeStartRow) {
+          vulnerableWorksheet.mergeCells(mergeStartRow, CATEGORY_COL, vulnerableRowIdx - 1, CATEGORY_COL);
+          applyMergedBorder(vulnerableWorksheet, mergeStartRow, vulnerableRowIdx - 1, CATEGORY_COL);
+        }
+        for (let r = vulnerableFirstDataRow; r < vulnerableRowIdx; r++) {
+          const cell = vulnerableWorksheet.getCell(r, CATEGORY_COL);
+          cell.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
+          cell.font = { name: "Malgun Gothic", bold: true, size: 10, color: { argb: COLOR.text } };
+        }
+      } else {
+        vulnerableWorksheet.mergeCells(vulnerableHeaderRowIndex + 1, 1, vulnerableHeaderRowIndex + 1, 8);
+        const emptyCell = vulnerableWorksheet.getCell(vulnerableHeaderRowIndex + 1, 1);
+        emptyCell.value = "해당 항목 없음";
+        setCellStyle(emptyCell, {
+          bold: true,
+          bg: COLOR.labelBg,
+          color: COLOR.mutedText,
+          center: true,
+        });
+        vulnerableWorksheet.getRow(vulnerableHeaderRowIndex + 1).height = 26;
+        applyRangeBorder(vulnerableWorksheet, vulnerableHeaderRowIndex + 1, 1, vulnerableHeaderRowIndex + 1, 8);
+        vulnerableRowIdx = vulnerableHeaderRowIndex + 2;
+      }
+      (vulnerableWorksheet.pageSetup as any).printArea = `A1:H${Math.max(vulnerableHeaderRowIndex, vulnerableRowIdx - 1)}`;
+
+      // =========================
+      // (9) 수동 확인 전용 시트
+      // =========================
+      const manualWorksheet = workbook.addWorksheet("수동확인", {
+        views: [{ state: "frozen", ySplit: 6 }],
+      });
+      manualWorksheet.columns = worksheet.columns;
+      manualWorksheet.pageSetup = {
+        paperSize: 9,
+        orientation: "landscape",
+        fitToPage: true,
+        fitToWidth: 1,
+        fitToHeight: 0,
+        margins: {
+          left: 0.3,
+          right: 0.3,
+          top: 0.5,
+          bottom: 0.5,
+          header: 0.2,
+          footer: 0.2,
+        },
+      };
+
+      manualWorksheet.getRow(1).height = 28;
+      manualWorksheet.getRow(2).height = 8;
+      manualWorksheet.getRow(3).height = 22;
+      manualWorksheet.getRow(4).height = 22;
+      manualWorksheet.getRow(5).height = 8;
+
+      manualWorksheet.mergeCells("A1:H1");
+      manualWorksheet.getCell("A1").value = "자동화 보안 점검 결과 보고서 (수동 확인 항목)";
+      setCellStyle(manualWorksheet.getCell("A1"), {
+        bold: true,
+        bg: COLOR.titleBg,
+        color: COLOR.titleText,
+        size: 14,
+        center: true,
+      });
+      applyRangeBorder(manualWorksheet, 1, 1, 1, 8);
+
+      manualWorksheet.mergeCells("A3:B3");
+      manualWorksheet.mergeCells("C3:D3");
+      manualWorksheet.mergeCells("E3:F3");
+      manualWorksheet.mergeCells("G3:H3");
+      manualWorksheet.mergeCells("A4:B4");
+      manualWorksheet.mergeCells("C4:D4");
+      manualWorksheet.mergeCells("E4:F4");
+      manualWorksheet.mergeCells("G4:H4");
+      manualWorksheet.getCell("A3").value = "점검 대상";
+      manualWorksheet.getCell("C3").value = host;
+      manualWorksheet.getCell("E3").value = "이력 ID";
+      manualWorksheet.getCell("G3").value = historyId ?? "-";
+      manualWorksheet.getCell("A4").value = "생성 일시";
+      manualWorksheet.getCell("C4").value = scanDateTime;
+      manualWorksheet.getCell("E4").value = "수동 확인 수";
+      const manualOnly = sortedVulnerabilities.filter((v) => v.status === "수동 확인 필요");
+      manualWorksheet.getCell("G4").value = String(manualOnly.length);
+
+      ["A3", "E3", "A4", "E4"].forEach((addr) => {
+        setCellStyle(manualWorksheet.getCell(addr), {
+          bold: true,
+          bg: COLOR.sectionBg,
+          color: COLOR.titleText,
+          center: true,
+        });
+      });
+      ["C3", "G3", "C4", "G4"].forEach((addr) => {
+        setCellStyle(manualWorksheet.getCell(addr), {
+          bold: true,
+          bg: COLOR.labelBg,
+          color: COLOR.mutedText,
+        });
+      });
+      manualWorksheet.getCell("C4").alignment = {
+        vertical: "middle",
+        horizontal: "left",
+        wrapText: false,
+      };
+      applyRangeBorder(manualWorksheet, 3, 1, 4, 8);
+
+      const manualHeaderRowIndex = 6;
+      const manualHeaderRow = manualWorksheet.getRow(manualHeaderRowIndex);
+      manualHeaderRow.height = 24;
+      const manualHeaders = ["점검 영역", "코드", "항목명", "기준 상태", "현재 상태", "결과", "조치 협의", "이행 점검"];
+      manualHeaders.forEach((h, i) => {
+        const cell = manualHeaderRow.getCell(i + 1);
+        cell.value = h;
+        setCellStyle(cell, {
+          bold: true,
+          bg: COLOR.titleBg,
+          color: COLOR.titleText,
+          center: true,
+        });
+      });
+      manualWorksheet.autoFilter = {
+        from: { row: manualHeaderRowIndex, column: 1 },
+        to: { row: manualHeaderRowIndex, column: 8 },
+      };
+      (manualWorksheet.pageSetup as any).printTitlesRow = `${manualHeaderRowIndex}:${manualHeaderRowIndex}`;
+      manualWorksheet.headerFooter = {
+        oddFooter: `&LAutoEver 수동확인&R생성 ${scanDateTime}  |  페이지 &P/&N`,
+      };
+
+      let manualRowIdx = manualHeaderRowIndex + 1;
+      for (const vuln of manualOnly) {
+        const row = manualWorksheet.getRow(manualRowIdx);
+        const isAltRow = manualRowIdx % 2 === 0;
+        const rowBg = isAltRow ? COLOR.white : COLOR.altRowBg;
+        const normCode = normalizeUCode(vuln.code);
+        const consult = getConsultDisplay(vuln.status, ACTIONABLE_SET.has(normCode), normCode);
+        const remediation = getRemediationDisplay(normCode);
+        const titleText = wrapLongTextForExcel(vuln.title, manualWorksheet.getColumn(3).width ?? 26);
+        const baselineText = wrapLongTextForExcel(getBaseline(vuln.code), manualWorksheet.getColumn(4).width ?? 40);
+        const currentText = wrapLongTextForExcel(vuln.currentState, manualWorksheet.getColumn(5).width ?? 34);
+
+        row.getCell(1).value = getAreaByUCode(vuln.code);
+        row.getCell(2).value = normCode;
+        row.getCell(3).value = titleText;
+        row.getCell(4).value = baselineText;
+        row.getCell(5).value = currentText;
+        row.getCell(6).value = vuln.status;
+        row.getCell(7).value = consult.label;
+        row.getCell(8).value = remediation.label;
+
+        for (let c = 1; c <= 8; c++) {
+          const cell = row.getCell(c);
+          setCellStyle(cell, {
+            bg: rowBg,
+            center: c === 2 || c === 6 || c === 7 || c === 8,
+            middle: c !== 3 && c !== 4 && c !== 5,
+          });
+        }
+        const titleLines = countWrappedLines(titleText);
+        const baselineLines = countWrappedLines(baselineText);
+        const currentLines = countWrappedLines(currentText);
+        const requiredLines = Math.max(1, titleLines, baselineLines, currentLines);
+        row.height = Math.max(48, requiredLines * 24 + 14);
+
+        setCellStyle(row.getCell(2), {
+          bold: true,
+          bg: rowBg,
+          color: COLOR.manualText,
+          center: true,
+        });
+        setCellStyle(row.getCell(6), {
+          bold: true,
+          bg: COLOR.manualBg,
+          color: COLOR.manualText,
+          center: true,
+        });
+        setCellStyle(row.getCell(7), {
+          bold: true,
+          bg: consult.bg,
+          color: consult.color,
+          center: true,
+        });
+        setCellStyle(row.getCell(8), {
+          bold: true,
+          bg: remediation.bg,
+          color: remediation.color,
+          center: true,
+        });
+        manualRowIdx++;
+      }
+
+      const manualFirstDataRow = manualHeaderRowIndex + 1;
+      if (manualRowIdx > manualFirstDataRow) {
+        let mergeStartRow = manualFirstDataRow;
+        let prevValue = manualWorksheet.getCell(mergeStartRow, CATEGORY_COL).value;
+        for (let r = manualFirstDataRow + 1; r < manualRowIdx; r++) {
+          const curValue = manualWorksheet.getCell(r, CATEGORY_COL).value;
+          if (curValue !== prevValue) {
+            if (r - 1 > mergeStartRow) {
+              manualWorksheet.mergeCells(mergeStartRow, CATEGORY_COL, r - 1, CATEGORY_COL);
+              applyMergedBorder(manualWorksheet, mergeStartRow, r - 1, CATEGORY_COL);
+            }
+            mergeStartRow = r;
+            prevValue = curValue;
+          }
+        }
+        if (manualRowIdx - 1 > mergeStartRow) {
+          manualWorksheet.mergeCells(mergeStartRow, CATEGORY_COL, manualRowIdx - 1, CATEGORY_COL);
+          applyMergedBorder(manualWorksheet, mergeStartRow, manualRowIdx - 1, CATEGORY_COL);
+        }
+        for (let r = manualFirstDataRow; r < manualRowIdx; r++) {
+          const cell = manualWorksheet.getCell(r, CATEGORY_COL);
+          cell.alignment = { vertical: "middle", horizontal: "center", wrapText: true };
+          cell.font = { name: "Malgun Gothic", bold: true, size: 10, color: { argb: COLOR.text } };
+        }
+      } else {
+        manualWorksheet.mergeCells(manualHeaderRowIndex + 1, 1, manualHeaderRowIndex + 1, 8);
+        const emptyCell = manualWorksheet.getCell(manualHeaderRowIndex + 1, 1);
+        emptyCell.value = "해당 항목 없음";
+        setCellStyle(emptyCell, {
+          bold: true,
+          bg: COLOR.labelBg,
+          color: COLOR.mutedText,
+          center: true,
+        });
+        manualWorksheet.getRow(manualHeaderRowIndex + 1).height = 26;
+        applyRangeBorder(manualWorksheet, manualHeaderRowIndex + 1, 1, manualHeaderRowIndex + 1, 8);
+        manualRowIdx = manualHeaderRowIndex + 2;
+      }
+      (manualWorksheet.pageSetup as any).printArea = `A1:H${Math.max(manualHeaderRowIndex, manualRowIdx - 1)}`;
+
+      // =========================
+      // (10) 다운로드
       // =========================
       const buffer = await workbook.xlsx.writeBuffer();
       
@@ -947,7 +1642,10 @@ if (osMatch) {
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `보안점검결과_${new Date().toISOString().split("T")[0]}.xlsx`;
+      const serverForName = (historyDisplayName || historyServerName || resolveServerName() || "server")
+        .replace(/[^\w\-가-힣]/g, "_");
+      const historyForName = (historyId || "no_history").replace(/[^\w\-]/g, "_");
+      link.download = `보안점검결과_${serverForName}_${historyForName}_${tsCompact}_TZ(KST).xlsx`;
       document.body.appendChild(link);
       link.click();
 
