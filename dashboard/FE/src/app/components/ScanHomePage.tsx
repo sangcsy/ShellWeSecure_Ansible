@@ -2,6 +2,9 @@ import { AppHeader } from "./Header";
 import { useMemo, useState, useEffect, useCallback, useRef } from "react";
 import { toast } from "sonner";
 import { Skeleton } from "./ui/skeleton";
+import { getDashboardTheme } from "./ui/dashboard-theme";
+import { useThemeMode } from "./ui/theme-mode";
+import { apiJson } from "./lib/api-client";
 import {
   Shield,
   Terminal,
@@ -117,15 +120,7 @@ function statusColor(status: ScanStatus, isDark: boolean) {
 }
 
 export function ScanHomePage(props: ScanHomePageProps) {
-  const THEME_STORAGE_KEY = "ui_theme_mode";
-
-  const [isDarkMode, setIsDarkMode] = useState(() => {
-    if (typeof window === "undefined") return true;
-    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
-    if (saved === "light") return false;
-    if (saved === "dark") return true;
-    return true;
-  });
+  const { isDarkMode, toggleMode } = useThemeMode();
   const handleOpenHistory = (historyId: string) => {
     props.onOpenHistory?.(historyId);
   };
@@ -163,14 +158,7 @@ const fetchStatus = useCallback(async (opts?: { foreground?: boolean; silent?: b
       setStatusError(null);
     }
 
-    const res = await fetch("/api/v1/home/history", {
-      method: "GET",
-      headers: { accept: "application/json" },
-    });
-
-    if (!res.ok) throw new Error(`GET /api/v1/home/history 실패: ${res.status}`);
-
-    const data: ScanHistoryItem[] = await res.json();
+    const data = await apiJson<ScanHistoryItem[]>("/api/v1/home/history");
     setStatusList(data ?? []);
     hasLoadedStatusRef.current = true;
     if (!silent) setStatusError(null);
@@ -208,22 +196,12 @@ useEffect(() => {
   fetchStatus({ foreground: true });
 }, [fetchStatus]);
 
-useEffect(() => {
-  if (typeof window === "undefined") return;
-  window.localStorage.setItem(THEME_STORAGE_KEY, isDarkMode ? "dark" : "light");
-}, [isDarkMode]);
 
 
 
 
-
-  const bgColor = isDarkMode ? "bg-black" : "bg-slate-100";
-  const cardBg = isDarkMode ? "bg-zinc-950/95" : "bg-white";
-  const borderColor = isDarkMode ? "border-zinc-700" : "border-slate-300";
-  const textPrimary = isDarkMode ? "text-gray-300" : "text-gray-900";
-  const textSecondary = isDarkMode ? "text-gray-500" : "text-gray-600";
-  const hoverBg = isDarkMode ? "hover:bg-zinc-900/70" : "hover:bg-slate-50";
-  const panelShadow = isDarkMode ? "shadow-lg shadow-black/35" : "shadow-md shadow-slate-300/60";
+  const theme = getDashboardTheme(isDarkMode);
+  const { bgColor, cardBg, borderColor, textPrimary, textSecondary, hoverBg, panelShadow, tableHeadBg, dividerTone } = theme;
 
 
   // ✅ [CHANGED] 왼쪽(서버별 최근) 은 /diagnostics/status 데이터를 그대로 사용
@@ -312,7 +290,7 @@ useEffect(() => {
         <div className={`border ${borderColor} ${cardBg} ${panelShadow} p-3 shrink-0`}>
           <AppHeader
             isDarkMode={isDarkMode}
-            onToggleDarkMode={() => setIsDarkMode(!isDarkMode)}
+            onToggleDarkMode={toggleMode}
           />
 
         </div>
@@ -422,7 +400,7 @@ useEffect(() => {
                         {hasRun ? (
                           <div className={`text-[10px] ${textSecondary} mt-1`}>
                             최근: {formatKoreanDate(item.startedAt)} {formatTime(item.startedAt)}{" "}
-                            <span className={isDarkMode ? "text-gray-700" : "text-gray-400"}>|</span>{" "}
+                            <span className={dividerTone}>|</span>{" "}
                             <span className={statusColor(item.status, isDarkMode)}>[{item.status}]</span>
                           </div>
                         ) : (
@@ -465,9 +443,9 @@ useEffect(() => {
                       {item.summary && hasRun && (
                         <div className={`mt-2 text-[10px] ${textSecondary} flex items-center gap-2`}>
                           <span>항목 {item.summary.total}</span>
-                          <span className={isDarkMode ? "text-gray-700" : "text-gray-400"}>|</span>
+                          <span className={dividerTone}>|</span>
                           <span className="text-red-500">취약 {item.summary.vulnerable}</span>
-                          <span className={isDarkMode ? "text-gray-700" : "text-gray-400"}>|</span>
+                          <span className={dividerTone}>|</span>
                           <span className="text-orange-500">긴급 {item.summary.critical}</span>
                         </div>
                       )}
@@ -551,7 +529,7 @@ useEffect(() => {
 
               <div className="flex-1 overflow-auto min-h-0">
                 <table className="w-full text-xs">
-                  <thead className={`sticky top-0 ${isDarkMode ? "bg-zinc-900" : "bg-slate-100"}`}>
+                  <thead className={`sticky top-0 ${tableHeadBg}`}>
                     <tr className={`border-b ${borderColor} ${textSecondary}`}>
                       <th className="text-left py-2 px-3 font-normal">날짜</th>
                       <th className="text-left py-2 px-3 font-normal">시간</th>
@@ -650,12 +628,12 @@ useEffect(() => {
                 <div className="flex items-center justify-between">
                   <div>
                     <span className={textSecondary}>스캐너@로컬호스트</span>
-                    <span className={`${isDarkMode ? "text-gray-700" : "text-gray-400"} mx-2`}>~</span>
+                    <span className={`${dividerTone} mx-2`}>~</span>
                     <span>진단 이력 조회 / 실행</span>
                   </div>
                   <div className="flex items-center gap-3">
                     <span>v2.4.1</span>
-                    <span className={isDarkMode ? "text-gray-700" : "text-gray-400"}>|</span>
+                    <span className={dividerTone}>|</span>
                     <span className="text-green-500">● 실행중</span>
                   </div>
                 </div>

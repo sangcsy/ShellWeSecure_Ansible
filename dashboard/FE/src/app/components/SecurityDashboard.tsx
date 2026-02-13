@@ -1,20 +1,15 @@
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import {
   Shield,
   Terminal,
   Activity,
   Database,
-  Clock,
-  Wifi,
-  Moon,
-  Sun,
   Search,
   X,
   Filter,
   Eye,
   Download,
-  WifiOff,
   Send,
   Bot,
   Loader2
@@ -36,6 +31,10 @@ import { toast } from "sonner";
 import { Skeleton } from "./ui/skeleton";
 import { AppHeader } from "./Header";
 import { RemediationModal, type RemediationState } from "./RemediationModal";
+import { getDashboardTheme } from "./ui/dashboard-theme";
+import { useThemeMode } from "./ui/theme-mode";
+import { useDashboardData } from "./hooks/use-dashboard-data";
+import { apiJson } from "./lib/api-client";
 import ExcelJS from "exceljs";
 
 type Severity = "critical" | "high" | "medium" | "low";
@@ -55,32 +54,6 @@ interface Vulnerability {
   operationalMeaning: string;
   inspectionCode: string;
 }
-
-type DashboardStatsShape = {
-  history_id: string;
-  total: number;
-  critical: number;
-  vulnerable: number;
-  good: number;
-};
-
-type CategoryDistShape = {
-  category: string;
-  total: number;
-  vulnerable: number;
-  good: number;
-};
-
-type DashboardCacheEntry = {
-  vulnerabilities: Vulnerability[];
-  stats: DashboardStatsShape | null;
-  categoryDist: CategoryDistShape[];
-  historyServerName: string | null;
-  historyDisplayName: string | null;
-};
-
-// 페이지 재진입 시 깜빡임을 줄이기 위한 in-memory 캐시
-const dashboardCache = new Map<string, DashboardCacheEntry>();
 
 const mockVulnerabilities: Vulnerability[] = [
   {
@@ -334,17 +307,12 @@ const getAreaByUCode = (code: unknown): string => {
   return "기타";
 };
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 export function SecurityDashboard() {
-  const THEME_STORAGE_KEY = "ui_theme_mode";
+  const { isDarkMode, toggleMode } = useThemeMode();
   const navigate = useNavigate();
   const { historyId } = useParams<{ historyId: string }>();
-  const [isDarkMode, setIsDarkMode] = useState(() => {
-    if (typeof window === "undefined") return true;
-    const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
-    if (saved === "light") return false;
-    if (saved === "dark") return true;
-    return true;
-  });
   const [selectedVuln, setSelectedVuln] = useState<Vulnerability | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
@@ -352,21 +320,8 @@ export function SecurityDashboard() {
   const [categoryFilter, setCategoryFilter] = useState<string>("전체");
   const [statusFilter, setStatusFilter] = useState<Status | "전체">("전체");
   const [severityFilter, setSeverityFilter] = useState<Severity | "전체">("전체");
-  const [currentTime, setCurrentTime] = useState(new Date());
-  const [isOnline, setIsOnline] = useState(navigator.onLine);
-  const [scanStatus, setScanStatus] = useState<"완료" | "진행중" | "대기중">("완료");
   const [selectedServer, setSelectedServer] = useState<string>("rocky9-server1");
-  const [historyServerName, setHistoryServerName] = useState<string | null>(null);
-  const [historyDisplayName, setHistoryDisplayName] = useState<string | null>(null);
-  const [vulnerabilities, setVulnerabilities] = useState<Vulnerability[]>([]);
-  const [isLoading, setIsLoading] = useState<boolean>(!!historyId);
   const [isRemediationOpen, setIsRemediationOpen] = useState(false);
-
-  type DashboardStats = DashboardStatsShape;
-  type CategoryDist = CategoryDistShape;
-
-  const [stats, setStats] = useState<DashboardStats | null>(null);
-  const [categoryDist, setCategoryDist] = useState<CategoryDist[]>([]);
   const [remStateByCode, setRemStateByCode] = useState<Record<string, RemediationState>>({});
   const [remErrorByCode, setRemErrorByCode] = useState<Record<string, string | undefined>>({});
   const [bulkRunning, setBulkRunning] = useState(false);
@@ -378,6 +333,14 @@ export function SecurityDashboard() {
   const [autoRecheckTriggered, setAutoRecheckTriggered] = useState(false);
   const [recheckRunning, setRecheckRunning] = useState(false);
   const [recheckError, setRecheckError] = useState<string | null>(null);
+  const {
+    vulnerabilities,
+    stats,
+    categoryDist,
+    historyServerName,
+    historyDisplayName,
+    isLoading,
+  } = useDashboardData(historyId);
   const servers = [
     { id: "rocky9-server1", name: "rocky9-server1", ip: "192.168.1.101", os: "Rocky9" },
     { id: "rocky9-server2", name: "rocky9-server2", ip: "192.168.1.102", os: "Rocky9" },
@@ -394,154 +357,25 @@ export function SecurityDashboard() {
       s.name === historyServerName
   );
 
-  // 실시간 시계 업데이트
   useEffect(() => {
-    const timer = setInterval(() => {
-      setCurrentTime(new Date());
-    }, 1000);
-    return () => clearInterval(timer);
-  }, []);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    window.localStorage.setItem(THEME_STORAGE_KEY, isDarkMode ? "dark" : "light");
-  }, [isDarkMode]);
-
-  // 온라인 상태 감지
-  useEffect(() => {
-    const handleOnline = () => setIsOnline(true);
-    const handleOffline = () => setIsOnline(false);
-
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-
-    return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-    };
-  }, []);
-
-  useEffect(() => {
-    if (!historyId) {
-      setIsLoading(false);
-      return;
-    }
-    const cached = dashboardCache.get(historyId);
-    const hasCache = !!cached;
-    if (cached) {
-      setVulnerabilities(cached.vulnerabilities);
-      setStats(cached.stats);
-      setCategoryDist(cached.categoryDist);
-      setHistoryServerName(cached.historyServerName);
-      setHistoryDisplayName(cached.historyDisplayName);
-      if (cached.historyServerName) setSelectedServer(cached.historyServerName);
-      setIsLoading(false);
-    } else {
-      setIsLoading(true);
-    }
-
-    let nextVulnerabilities = cached?.vulnerabilities ?? [];
-    let nextStats: DashboardStats | null = cached?.stats ?? null;
-    let nextCategoryDist = cached?.categoryDist ?? [];
-    let nextHistoryServerName = cached?.historyServerName ?? null;
-    let nextHistoryDisplayName = cached?.historyDisplayName ?? null;
-
-    const fetchAll = async () => {
-      try {
-        const res = await fetch(`/api/v1/dashboard/${historyId}/all`, {
-          headers: { accept: "application/json" },
-        });
-        if (!res.ok) throw new Error(`API ${res.status}`);
-        const data: Vulnerability[] = await res.json();
-        nextVulnerabilities = data ?? [];
-        setVulnerabilities(nextVulnerabilities);
-      } catch (e: any) {
-        if (!hasCache) setVulnerabilities([]);
-        toast.error("점검 결과 조회 실패", { description: e?.message ?? "알 수 없는 오류" });
-      }
-    };
-
-    const fetchStats = async () => {
-      try {
-        const res = await fetch(`/api/v1/dashboard/${historyId}/stats`, {
-          headers: { accept: "application/json" },
-        });
-        if (!res.ok) throw new Error(`API ${res.status}`);
-        const data: DashboardStats = await res.json();
-        nextStats = data;
-        setStats(data);
-      } catch (e: any) {
-        if (!hasCache) setStats(null);
-        toast.error("통계 조회 실패", { description: e?.message ?? "알 수 없는 오류" });
-      }
-    };
-
-    const fetchCategory = async () => {
-      try {
-        const res = await fetch(`/api/v1/dashboard/${historyId}/category`, {
-          headers: { accept: "application/json" },
-        });
-        if (!res.ok) throw new Error(`API ${res.status}`);
-        const data: CategoryDist[] = await res.json();
-        nextCategoryDist = data ?? [];
-        setCategoryDist(nextCategoryDist);
-      } catch (e: any) {
-        if (!hasCache) setCategoryDist([]);
-        toast.error("카테고리 조회 실패", { description: e?.message ?? "알 수 없는 오류" });
-      }
-    };
-
-    const fetchHistoryContext = async () => {
-      try {
-        const res = await fetch("/api/v1/home", {
-          headers: { accept: "application/json" },
-        });
-        if (!res.ok) throw new Error(`API ${res.status}`);
-        const list = await res.json();
-        const found = Array.isArray(list)
-          ? list.find((x: any) => x?.historyId === historyId)
-          : null;
-        const serverName = found?.serverName ?? null;
-        const displayName = found?.displayName ?? serverName ?? null;
-        nextHistoryServerName = serverName;
-        nextHistoryDisplayName = displayName;
-        setHistoryServerName(serverName);
-        setHistoryDisplayName(displayName);
-        if (serverName) setSelectedServer(serverName);
-      } catch (e: any) {
-        if (!hasCache) {
-          setHistoryServerName(null);
-          setHistoryDisplayName(null);
-        }
-        toast.error("이력 컨텍스트 조회 실패", { description: e?.message ?? "알 수 없는 오류" });
-      }
-    };
-
-    Promise.all([fetchAll(), fetchStats(), fetchCategory(), fetchHistoryContext()])
-      .then(() => {
-        dashboardCache.set(historyId, {
-          vulnerabilities: nextVulnerabilities,
-          stats: nextStats,
-          categoryDist: nextCategoryDist,
-          historyServerName: nextHistoryServerName,
-          historyDisplayName: nextHistoryDisplayName,
-        });
-      })
-      .finally(() => setIsLoading(false));
-  }, [historyId]);
+    if (historyServerName) setSelectedServer(historyServerName);
+  }, [historyServerName]);
 
   // 필터링된 취약점 목록
   const sourceVulnerabilities = historyId ? vulnerabilities : mockVulnerabilities;
-  const filteredVulnerabilities = sourceVulnerabilities.filter(vuln => {
-    const matchesSearch = vuln.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                         vuln.code.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                         vuln.description.toLowerCase().includes(searchQuery.toLowerCase());
-    const matchesCategory = categoryFilter === "전체" || vuln.category === categoryFilter;
-    const matchesStatus = statusFilter === "전체" || vuln.status === statusFilter;
-    const matchesSeverity = severityFilter === "전체" || vuln.severity === severityFilter;
-    
-    return matchesSearch && matchesCategory && matchesStatus && matchesSeverity;
-  });
+  const filteredVulnerabilities = useMemo(() => {
+    const q = searchQuery.toLowerCase();
+    return sourceVulnerabilities.filter((vuln) => {
+      const matchesSearch =
+        vuln.title.toLowerCase().includes(q) ||
+        vuln.code.toLowerCase().includes(q) ||
+        vuln.description.toLowerCase().includes(q);
+      const matchesCategory = categoryFilter === "전체" || vuln.category === categoryFilter;
+      const matchesStatus = statusFilter === "전체" || vuln.status === statusFilter;
+      const matchesSeverity = severityFilter === "전체" || vuln.severity === severityFilter;
+      return matchesSearch && matchesCategory && matchesStatus && matchesSeverity;
+    });
+  }, [sourceVulnerabilities, searchQuery, categoryFilter, statusFilter, severityFilter]);
 
   // 통계 계산
   const totalVulnerabilities = stats?.total ?? sourceVulnerabilities.length;
@@ -551,32 +385,37 @@ export function SecurityDashboard() {
   const showSkeleton = isLoading && sourceVulnerabilities.length === 0 && !stats && categoryDist.length === 0;
 
   // 카테고리 목록
-  const categories = ["전체", ...Array.from(new Set(sourceVulnerabilities.map(v => v.category)))];
+  const categories = useMemo(
+    () => ["전체", ...Array.from(new Set(sourceVulnerabilities.map((v) => v.category)))],
+    [sourceVulnerabilities]
+  );
   const statuses: (Status | "전체")[] = ["전체", "양호", "취약", "수동 확인 필요", "점검 불가"];
 
   // 상태별 데이터
-  const statusData = [
-    { name: "양호", value: sourceVulnerabilities.filter(v => v.status === "양호").length, color: "#22c55e" },
-    { name: "취약", value: sourceVulnerabilities.filter(v => v.status === "취약").length, color: "#ef4444" },
-    { name: "수동 확인", value: sourceVulnerabilities.filter(v => v.status === "수동 확인 필요").length, color: "#eab308" },
-    { name: "점검 불가", value: sourceVulnerabilities.filter(v => v.status === "점검 불가").length, color: "#6b7280" }
-  ];
+  const statusData = useMemo(
+    () => [
+      { name: "양호", value: sourceVulnerabilities.filter((v) => v.status === "양호").length, color: "#22c55e" },
+      { name: "취약", value: sourceVulnerabilities.filter((v) => v.status === "취약").length, color: "#ef4444" },
+      { name: "수동 확인", value: sourceVulnerabilities.filter((v) => v.status === "수동 확인 필요").length, color: "#eab308" },
+      { name: "점검 불가", value: sourceVulnerabilities.filter((v) => v.status === "점검 불가").length, color: "#6b7280" },
+    ],
+    [sourceVulnerabilities]
+  );
 
   // 카테고리별 데이터
-  const categoryData = categoryDist.length > 0
-    ? categoryDist.map((x) => ({ category: x.category, count: x.total }))
-    : Array.from(new Set(sourceVulnerabilities.map(v => v.category))).map(cat => ({
-        category: cat,
-        count: sourceVulnerabilities.filter(v => v.category === cat).length
-      }));
+  const categoryData = useMemo(
+    () =>
+      categoryDist.length > 0
+        ? categoryDist.map((x) => ({ category: x.category, count: x.total }))
+        : Array.from(new Set(sourceVulnerabilities.map((v) => v.category))).map((cat) => ({
+            category: cat,
+            count: sourceVulnerabilities.filter((v) => v.category === cat).length,
+          })),
+    [categoryDist, sourceVulnerabilities]
+  );
 
-  const bgColor = isDarkMode ? "bg-black" : "bg-slate-100";
-  const cardBg = isDarkMode ? "bg-zinc-950/95" : "bg-white";
-  const borderColor = isDarkMode ? "border-zinc-700" : "border-slate-300";
-  const textPrimary = isDarkMode ? "text-gray-300" : "text-gray-900";
-  const textSecondary = isDarkMode ? "text-gray-500" : "text-gray-600";
-  const hoverBg = isDarkMode ? "hover:bg-zinc-900/70" : "hover:bg-slate-50";
-  const panelShadow = isDarkMode ? "shadow-lg shadow-black/35" : "shadow-md shadow-slate-300/60";
+  const theme = getDashboardTheme(isDarkMode);
+  const { bgColor, cardBg, borderColor, textPrimary, textSecondary, hoverBg, panelShadow, tableHeadBg, dividerTone } = theme;
 
   const normalizeCode = (code: string) => normalizeUCode(code);
   const resolveServerName = () => currentServer?.id ?? historyServerName ?? selectedServer;
@@ -613,11 +452,7 @@ export function SecurityDashboard() {
     setDetailError(null);
     try {
       const code = normalizeCode(vuln.code);
-      const res = await fetch(`/api/v1/dashboard/${historyId}/${code}`, {
-        headers: { accept: "application/json" },
-      });
-      if (!res.ok) throw new Error(`API ${res.status}`);
-      const detail: Vulnerability = await res.json();
+      const detail = await apiJson<Vulnerability>(`/api/v1/dashboard/${historyId}/${code}`);
       setSelectedVuln(detail);
     } catch (e: any) {
       const msg = e?.message ?? "상세 조회 실패";
@@ -677,30 +512,22 @@ export function SecurityDashboard() {
     setBulkRunning(true);
     try {
       const runUrl = `/api/v1/action/run?server_name=${encodeURIComponent(serverName)}`;
-      const runRes = await fetch(runUrl, {
+      const runData = await apiJson<{ historyId?: string }>(runUrl, {
         method: "POST",
-        headers: {
-          accept: "application/json",
-          "Content-Type": "application/json",
-        },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ target_codes: targets }),
       });
-      if (!runRes.ok) {
-        const text = await runRes.text().catch(() => "");
-        throw new Error(`POST ${runUrl} 실패: ${runRes.status} ${text}`);
-      }
-
-      const runData = await runRes.json();
       const actionHistoryId: string | undefined = runData?.historyId;
       if (!actionHistoryId) throw new Error("action historyId 누락");
 
       for (let i = 0; i < 120; i++) {
-        await new Promise((r) => setTimeout(r, 1000));
-        const stRes = await fetch(`/api/v1/action/status/${actionHistoryId}`, {
-          headers: { accept: "application/json" },
-        });
-        if (!stRes.ok) continue;
-        const stData = await stRes.json();
+        await sleep(1000);
+        let stData: any;
+        try {
+          stData = await apiJson<any>(`/api/v1/action/status/${actionHistoryId}`);
+        } catch {
+          continue;
+        }
         const topStatus = String(stData?.status ?? "").toUpperCase();
         const results = Array.isArray(stData?.results) ? stData.results : [];
 
@@ -784,27 +611,22 @@ export function SecurityDashboard() {
     try {
       const runUrl = `/api/v1/diagnostics/run?server_name=${encodeURIComponent(serverName)}`;
       const targetCodes = postActionRecheckCodes;
-      const runRes = await fetch(runUrl, {
+      const runData = await apiJson<{ historyId?: string }>(runUrl, {
         method: "POST",
-        headers: { accept: "application/json", "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ target_codes: targetCodes }),
       });
-      if (!runRes.ok) {
-        const text = await runRes.text().catch(() => "");
-        throw new Error(`POST ${runUrl} 실패: ${runRes.status} ${text}`);
-      }
-
-      const runData = await runRes.json();
       const newHistoryId: string | undefined = runData?.historyId;
       if (!newHistoryId) throw new Error("재점검 historyId 누락");
 
       for (let i = 0; i < 180; i++) {
-        await new Promise((r) => setTimeout(r, 1000));
-        const stRes = await fetch(`/api/v1/scan/status/${newHistoryId}`, {
-          headers: { accept: "application/json" },
-        });
-        if (!stRes.ok) continue;
-        const stData = await stRes.json();
+        await sleep(1000);
+        let stData: any;
+        try {
+          stData = await apiJson<any>(`/api/v1/scan/status/${newHistoryId}`);
+        } catch {
+          continue;
+        }
         const raw = String(stData?.status ?? "").trim().toUpperCase();
         if (raw === "SUCCESS" || raw === "완료".toUpperCase()) {
           setPostActionOpen(false);
@@ -847,13 +669,10 @@ export function SecurityDashboard() {
 
   // XLSX 다운로드 함수
   const downloadXLSX = async () => {
-    console.log("다운로드 시작");
-    
     try {
       // ExcelJS 라이브러리 확인
       if (typeof ExcelJS === 'undefined') {
-        console.error("ExcelJS 라이브러리가 로드되지 않았습니다.");
-        alert("ExcelJS 라이브러리를 찾을 수 없습니다. 페이지를 새로고침해주세요.");
+        toast.error("XLSX 라이브러리를 불러오지 못했습니다.");
         return;
       }
 
@@ -878,10 +697,6 @@ if (osMatch) {
   osType = osMatch[1];    // "Ubuntu"
   osVersion = osMatch[2];  // "22.04"
 }
-
-console.log("Host:", host, "OS:", osType, "Version:", osVersion);
-
-      console.log("Host:", host, "OS:", osType);
 
       // =========================
       // (2) 컬럼 정의
@@ -1041,8 +856,6 @@ console.log("Host:", host, "OS:", osType, "Version:", osVersion);
         normalizeUCode(a.code).localeCompare(normalizeUCode(b.code))
       );
 
-      console.log("결과 데이터 개수:", sortedVulnerabilities.length);
-
       let rowIdx = startRow;
 
       for (const vuln of sortedVulnerabilities) {
@@ -1096,13 +909,10 @@ console.log("Host:", host, "OS:", osType, "Version:", osVersion);
         }
       }
 
-      console.log("엑셀 파일 생성 중...");
-
       // =========================
       // (7) 다운로드
       // =========================
       const buffer = await workbook.xlsx.writeBuffer();
-      console.log("버퍼 생성 완료, 크기:", buffer.byteLength);
       
       const blob = new Blob([buffer], {
         type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -1114,24 +924,18 @@ console.log("Host:", host, "OS:", osType, "Version:", osVersion);
       link.download = `보안점검결과_${new Date().toISOString().split("T")[0]}.xlsx`;
       document.body.appendChild(link);
       link.click();
-      
-      console.log("다운로드 클릭 완료");
-      
+
       // 정리
       setTimeout(() => {
         document.body.removeChild(link);
         URL.revokeObjectURL(url);
       }, 100);
-      
-      console.log("다운로드 성공!");
-      
+      toast.success("XLSX 다운로드를 시작했습니다.");
     } catch (error) {
-      console.error("XLSX 다운로드 실패:", error);
       if (error instanceof Error) {
-        console.error("에러 스택:", error.stack);
-        alert(`다운로드 실패: ${error.message}`);
+        toast.error("XLSX 다운로드 실패", { description: error.message });
       } else {
-        alert("다운로드 중 알 수 없는 오류가 발생했습니다.");
+        toast.error("다운로드 중 알 수 없는 오류가 발생했습니다.");
       }
     }
   };
@@ -1143,10 +947,7 @@ console.log("Host:", host, "OS:", osType, "Version:", osVersion);
         <div className={`border ${borderColor} ${cardBg} ${panelShadow} p-3 shrink-0`}>
           <AppHeader
             isDarkMode={isDarkMode}
-            onToggleDarkMode={() => setIsDarkMode(!isDarkMode)}
-            currentTime={currentTime}
-            isOnline={isOnline}
-            scanStatus={scanStatus}
+            onToggleDarkMode={toggleMode}
           />
         </div>
 
@@ -1366,7 +1167,7 @@ console.log("Host:", host, "OS:", osType, "Version:", osVersion);
 
               <div className="flex-1 overflow-auto min-h-0">
                 <table className="w-full text-xs">
-                  <thead className={`sticky top-0 ${isDarkMode ? "bg-zinc-900" : "bg-slate-100"}`}>
+                  <thead className={`sticky top-0 ${tableHeadBg}`}>
                     <tr className={`border-b ${borderColor} ${textSecondary}`}>
                       <th className="text-left py-2 px-3 font-normal">코드</th>
                       <th className="text-left py-2 px-3 font-normal">검사항목</th>
@@ -1390,7 +1191,7 @@ console.log("Host:", host, "OS:", osType, "Version:", osVersion);
                     {!showSkeleton && filteredVulnerabilities.map((vuln) => (
                       <tr
                         key={vuln.id}
-                        className={`border-b ${isDarkMode ? "border-zinc-900" : "border-gray-200"} ${hoverBg} transition-colors`}
+                        className={`border-b ${borderColor} ${hoverBg} transition-colors`}
                       >
                         <td className="py-2 px-3">
                           <span className="text-orange-500">{vuln.code}</span>
@@ -1439,12 +1240,12 @@ console.log("Host:", host, "OS:", osType, "Version:", osVersion);
           <div className="flex items-center justify-between">
             <div>
               <span className={textSecondary}>스캐너@로컬호스트</span>
-              <span className={`${isDarkMode ? "text-gray-700" : "text-gray-400"} mx-2`}>~</span>
+              <span className={`${dividerTone} mx-2`}>~</span>
               <span>자동화된 보안 스캔 보고서</span>
             </div>
             <div className="flex items-center gap-3">
               <span>v2.4.1</span>
-              <span className={isDarkMode ? "text-gray-700" : "text-gray-400"}>|</span>
+              <span className={dividerTone}>|</span>
               <span className="text-green-500">● 실행중</span>
             </div>
           </div>

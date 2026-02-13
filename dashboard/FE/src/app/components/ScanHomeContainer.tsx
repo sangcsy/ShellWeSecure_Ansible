@@ -2,6 +2,7 @@ import { useNavigate } from "react-router-dom";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ScanHomePage } from "./ScanHomePage";
+import { apiJson } from "./lib/api-client";
 
 type ScanStatus = "완료" | "진행중" | "실패";
 
@@ -58,14 +59,7 @@ export default function ScanHomeContainer() {
       setHistoryError(null);
     }
 
-    const res = await fetch("/api/v1/home", {
-      method: "GET",
-      headers: { accept: "application/json" },
-    });
-
-    if (!res.ok) throw new Error(`GET /api/v1/home 실패: ${res.status}`);
-
-    const data: ScanHistoryItem[] = await res.json();
+    const data = await apiJson<ScanHistoryItem[]>("/api/v1/home");
     setHistories(data ?? []);
     hasLoadedHomeRef.current = true;
     if (!silent) setHistoryError(null);
@@ -105,21 +99,9 @@ export default function ScanHomeContainer() {
   const runDiagnosis = useCallback(async (serverName: string) => {
     const url = `/api/v1/diagnostics/run?server_name=${encodeURIComponent(serverName)}`;
 
-    const res = await fetch(url, {
+    return apiJson<{ status: string; historyId: string; serverName: string }>(url, {
       method: "POST",
-      headers: {
-        accept: "application/json",
-        // ✅ 바디 없으니까 Content-Type도 굳이 필요 없음
-      },
-      // ✅ body 없음
     });
-
-    if (!res.ok) {
-      const text = await res.text().catch(() => "");
-      throw new Error(`POST ${url} 실패: ${res.status} ${text}`);
-    }
-
-    return res.json() as Promise<{ status: string; historyId: string; serverName: string }>;
   }, []);
 
 
@@ -144,15 +126,7 @@ export default function ScanHomeContainer() {
 
 
   const onScanAll = useCallback(async () => {
-    const res = await fetch("/api/v1/diagnostics/run/all", {
-      method: "POST",
-      headers: { accept: "application/json" },
-    });
-
-    if (!res.ok) {
-      const text = await res.text().catch(() => "");
-      throw new Error(`POST /api/v1/diagnostics/run/all 실패: ${res.status} ${text}`);
-    }
+    await apiJson("/api/v1/diagnostics/run/all", { method: "POST" });
 
     toast.success("전체 서버 진단 시작");
     await loadHome({ silent: true }); // 시작된 이력들 바로 보이게 1번만

@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 import { Shield, Clock, Wifi, WifiOff, Sun, Moon } from "lucide-react";
 import { useEffect, useState } from "react";
+import { getDashboardTheme } from "./ui/dashboard-theme";
 
 interface AppHeaderProps {
   isDarkMode: boolean;
@@ -37,11 +38,8 @@ export function AppHeader({
     };
   }, []);
 
-  const cardBg = isDarkMode ? "bg-zinc-950/95" : "bg-white";
-  const borderColor = isDarkMode ? "border-zinc-700" : "border-slate-300";
-  const textPrimary = isDarkMode ? "text-gray-300" : "text-gray-900";
-  const hoverBg = isDarkMode ? "hover:bg-zinc-900/70" : "hover:bg-slate-50";
-  const panelShadow = isDarkMode ? "shadow-lg shadow-black/35" : "shadow-md shadow-slate-300/60";
+  const theme = getDashboardTheme(isDarkMode);
+  const { cardBg, borderColor, textPrimary, hoverBg, panelShadow } = theme;
 
   return (
     <div className={`border ${borderColor} ${cardBg} ${panelShadow} p-3 shrink-0`}>
