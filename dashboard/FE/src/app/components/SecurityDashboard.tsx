@@ -27,7 +27,9 @@ import { Input } from "./ui/input";
 import { SecurityChatbot } from "./SecurityChatbot";
 import { AppHeader } from "./Header";
 import ExcelJS from "exceljs";
-import { RemediationModal } from "./RemediationModal";
+//import { RemediationModal } from "./RemediationModal";
+import { RemediationModal, type RemediationState } from "./RemediationModal";
+
 
 
 
@@ -271,6 +273,31 @@ export function SecurityDashboard() {
   // ✅ 조치 대상: 취약만 (컴포넌트 스코프)
   const remediationItems = vulnerabilities.filter(v => v.status === "취약");
 
+  
+  const runAction = async (serverName: string, targetCodes: string[]) => {
+    const url = `/api/v1/action/run?server_name=${encodeURIComponent(serverName)}`;
+
+    const res = await fetch(url, {
+      method: "POST",
+      headers: {
+        accept: "application/json",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ target_codes: targetCodes }),
+    });
+
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new Error(`POST ${url} 실패: ${res.status} ${text}`);
+    }
+    return res.json();
+  };
+
+  
+  
+  
+  
+  
   const handleRemediateAll = async () => {
     setBulkRunning(true);
     setRemErrorByCode({}); // 에러 초기화
@@ -293,13 +320,20 @@ export function SecurityDashboard() {
   };
 
   const handleRemediateOne = async (code: string) => {
+    const serverName = currentServer?.id ?? "rocky9-server1"; // ✅ 테스트용 fallback
+
     setRemStateByCode(prev => ({ ...prev, [code]: "running" }));
     setRemErrorByCode(prev => ({ ...prev, [code]: undefined }));
 
-    await new Promise(r => setTimeout(r, 600));
-
-    setRemStateByCode(prev => ({ ...prev, [code]: "success" }));
+    try {
+      await runAction(serverName, [code]); // ✅ 여기서 API 호출
+      setRemStateByCode(prev => ({ ...prev, [code]: "success" }));
+    } catch (e: any) {
+      setRemStateByCode(prev => ({ ...prev, [code]: "failed" }));
+      setRemErrorByCode(prev => ({ ...prev, [code]: e?.message ?? "조치 API 실패" }));
+    }
   };
+
 
   const handleOpenDetailFromRemediation = async (code: string) => {
     const found = vulnerabilities.find(v => normalizeUCode(v.code) === normalizeUCode(code));
@@ -1003,6 +1037,7 @@ const getBaseline = (code: unknown) =>
         open={isRemediationOpen}
         onOpenChange={setIsRemediationOpen}
         isDarkMode={isDarkMode}
+        serverName={currentServer?.id ?? "rocky9-server1"}   // ✅ 일단 임시값이라도 넣기
         items={remediationItems}
         stateByCode={remStateByCode}
         errorByCode={remErrorByCode}
@@ -1011,6 +1046,7 @@ const getBaseline = (code: unknown) =>
         onRemediateOne={handleRemediateOne}
         onOpenDetail={handleOpenDetailFromRemediation}
       />
+
 
 
 
