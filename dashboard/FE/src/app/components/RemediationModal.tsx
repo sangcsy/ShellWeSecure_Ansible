@@ -132,8 +132,9 @@ export function RemediationModal({
   );
 
   const allChecked = useMemo(() => {
-    if (items.length === 0) return false;
-    return items.every((v) => selected[v.code]);
+    const selectable = items.filter((v) => v.status !== "양호");
+    if (selectable.length === 0) return false;
+    return selectable.every((v) => selected[v.code]);
   }, [items, selected]);
 
   const someChecked = useMemo(() => {
@@ -143,7 +144,9 @@ export function RemediationModal({
   const toggleAll = useCallback(() => {
     const next: Record<string, boolean> = {};
     const willCheck = !allChecked;
-    for (const v of items) next[v.code] = willCheck;
+    for (const v of items) {
+      next[v.code] = v.status !== "양호" ? willCheck : false;
+    }
     setSelected(next);
   }, [items, allChecked]);
 
@@ -275,6 +278,7 @@ export function RemediationModal({
                 const err = errorByCode[v.code];
 
                 const running = bulkRunning || runState === "running";
+                const selectable = v.status !== "양호";
 
                 return (
                   <tr key={v.id} className={`border-b ${border} ${hover} transition-colors`}>
@@ -288,7 +292,7 @@ export function RemediationModal({
                         <Checkbox
                         checked={!!selected[v.code]}
                         onCheckedChange={() => toggleOne(v.code)}
-                        disabled={headerDisabled || running}
+                        disabled={headerDisabled || running || !selectable}
                         />
                     </div>
                     </td>
@@ -333,6 +337,11 @@ export function RemediationModal({
                       <div className={`text-[10px] mt-1 ${runUi.cls}`}>
                         ● {runUi.label}
                       </div>
+                      {!selectable && (
+                        <div className="text-[10px] text-green-500 mt-1">
+                          양호 상태는 조치 제외
+                        </div>
+                      )}
                     </td>
 
                     {/* 날짜 */}
