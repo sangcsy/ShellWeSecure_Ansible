@@ -1,73 +1,65 @@
 ---
-- name: OT 보안 자동조치 (Simple Mode)
+- name: OT 보안 자동조치 (Simple Mode - Orchestrator)
   hosts: all
-  gather_facts: no  # 접속 불가 시 rescue로 가기 위해 수동 수집
+  gather_facts: no
   
   vars:
+    # API 서버 주소 (끝에 / 빼주세요)
     api_host: "http://127.0.0.1:8000"
     action_list: "{{ target_codes.split(',') if target_codes is defined else all_action_checks }}"
-    local_script_dir: "{{ playbook_dir }}/../../scripts/{{ os_type }}{{ os_version }}"
+    local_script_dir: "{{ playbook_dir }}/../../scripts/{{ os_type | default('Unknown') }}{{ os_version | default('') }}"
     local_action_dir: "{{ local_script_dir }}/actions"
     
-    # 결과 보고용 초기값
-    action_status: "RUNNING"
+    # 상태 관리용
     action_results: []
-    os_type: "{{ os_type | default('Unknown') }}"
-    os_version: "{{ os_version | default('Unknown') }}"
-
+    supported_codes:
+      - U-01
+      - U-03
+      - U-04
+      - U-12
+      - U-13
+      - U-16
+      - U-18
+      - U-19
+      - U-21
+      - U-22
+      - U-30
+      - U-34
+      - U-41
+      - U-43
+      - U-44
+      - U-52
+      - U-62
+      - U-63
   tasks:
-    - name: 🛠️ 자동조치 프로세스 시작
+    - name: 🛠️ 조치 프로세스 시작
       block:
-        # [단계 1] 연결 확인
         - name: 1. SSH 연결 확인
           wait_for_connection:
-            timeout: 5
+            timeout: 3
           register: conn_result
           ignore_unreachable: yes
 
-        - name: 2. 연결 실패 시 중단 (Rescue 이동)
+        - name: 2. 연결 실패 시 중단
           fail:
             msg: "SSH 접속 불가"
           when: conn_result.unreachable is defined and conn_result.unreachable
 
-        # [단계 3] 조치 스크립트 실행 루프
-        - name: 3. 보안 자동조치 실행
+        - name: 3. 시스템 정보 수집
+          setup:
+
+        - name: 4. 보안 자동조치 실행 (항목별 실시간 보고)
           include_tasks: simple-action-task.yml
           loop: "{{ action_list }}"
           loop_control:
             loop_var: code
 
-        - name: 4. 상태를 SUCCESS로 변경
-          set_fact:
-            action_status: "SUCCESS"
-
-      # =======================================================
-      # [Rescue] 에러 발생 시 (접속 실패, 스크립트 에러 등)
-      # =======================================================
       rescue:
-        - name: 조치 실패 상태로 변경
-          set_fact:
-            action_status: "FAIL"
-            current_time: "{{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
+        - name: ⚠️ 치명적 에러 발생 시 로그 (보고는 Task에서 담당)
+          debug:
+            msg: "플레이북 실행 중 예외가 발생했습니다."
 
-      # =======================================================
-      # [Always] 백엔드로 최종 결과 전송
-      # =======================================================
       always:
-        - name: 📡 백엔드로 조치 결과 전송
-          uri:
-            url: "{{ api_host }}{{ history_id }}"
-            method: POST
-            body_format: json
-            body:
-              STATUS: "{{ action_status }}"
-              HOSTNAME: "{{ inventory_hostname }}"
-              OS_TYPE: "{{ os_type }}"
-              OS_VERSION: "{{ os_version }}"
-              TIMESTAMP: "{{ ansible_date_time.iso8601 | default(current_time | default('Unknown')) }}"
-              CHECK_COUNT: "{{ action_results | length }}"
-              RESULTS: "{{ action_results }}"
-            status_code: 200
-          delegate_to: localhost
-          become: no
-          ignore_errors: yes
+        - name: 🏁 조치 프로세스 종료
+          debug:
+            msg: "모든 조치 태스크가 완료되었습니다."

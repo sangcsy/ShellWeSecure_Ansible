@@ -73,7 +73,7 @@ def run_one_action(server_name: str, req: ActionRequest):
             status_code=404,
             detail=f"서버 '{server_name}'을(를) 찾을 수 없습니다.\n대상 서버: {servers}"
         )
-    
+        
     history_id = run_action(server_name, req.target_codes)
 
     return {

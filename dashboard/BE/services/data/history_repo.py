@@ -103,25 +103,74 @@ class HistoryRepository:
     # ----------------------------------------------------------------
     # 1. 생성 (Create) - JobType 필수
     # ----------------------------------------------------------------
-    def create_record(self, history_id: str, server_name: str, job_type: JobType = JobType.SCAN):
+    def create_record(self, history_id: str, server_name: str, job_type: JobType = JobType.SCAN, target_codes: List[str] = None):
         
-        # 1. 저장할 경로 결정
-        index_file, _ = self._get_paths(job_type)
+        # # 1. 저장할 경로 결정
+        # index_file, _ = self._get_paths(job_type)
         
+        # new_record = {
+        #     "id": history_id,
+        #     "server_name": server_name,
+        #     "job_type": job_type.value, # Enum -> str 저장
+        #     "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        #     "duration": 0,
+        #     "status": "RUNNING",
+        #     "summary": {"total": 0, "vulnerable": 0, "critical": 0}
+        # }
+        
+        # # 2. 해당 타입의 인덱스 파일에 추가
+        # data = self._load_json(index_file)
+        # data.append(new_record)
+        # self._save_json(index_file, data)
+
+        # 1. 저장할 경로 결정 (index_file: 목록 파일, result_dir: 상세 결과 저장 폴더)
+        index_file, result_dir = self._get_paths(job_type)
+        
+        # 2. 메인 인덱스(목록)에 추가할 레코드 생성
         new_record = {
             "id": history_id,
             "server_name": server_name,
-            "job_type": job_type.value, # Enum -> str 저장
+            "job_type": job_type.value,
             "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "duration": 0,
             "status": "RUNNING",
-            "summary": {"total": 0, "vulnerable": 0, "critical": 0}
+            "summary": {"total": len(target_codes) if target_codes else 0, "success": 0, "failed": 0}
         }
         
-        # 2. 해당 타입의 인덱스 파일에 추가
+        # 3. 메인 인덱스 파일 업데이트
         data = self._load_json(index_file)
         data.append(new_record)
         self._save_json(index_file, data)
+
+        # ---------------------------------------------------------
+        # ✅ [핵심 추가] ACTION 모드일 경우, 상세 결과 파일을 미리 생성 (Pre-fill)
+        # ---------------------------------------------------------
+        if job_type == JobType.ACTION and target_codes:
+            detail_file_path = result_dir / f"{history_id}.json"
+            
+            # 초기화할 항목 리스트 생성
+            initial_results = []
+            for code in target_codes:
+                initial_results.append({
+                    "CHECK_CODE": code,
+                    "ACTION_STATUS": "PENDING",    # 아직 실행 전
+                    "CURRENT_STATE": "조치 대기 중...",
+                    "TIMESTAMP": ""
+                })
+
+            # 껍데기 파일 내용
+            detail_data = {
+                "id": history_id,
+                "server_name": server_name,
+                "status": "RUNNING",
+                "start_time": new_record["timestamp"],
+                "target_count": len(target_codes),
+                "results": initial_results  # 여기에 PENDING 상태로 미리 채워둠
+            }
+
+            # 파일 생성 (이제 백엔드나 프론트가 읽어도 404 에러 안 남)
+            self._save_json(detail_file_path, detail_data)
+            print(f"📄 [Repo] 조치 초기 파일 생성 완료: {detail_file_path}")
 
     # ----------------------------------------------------------------
     # 2. 업데이트 (Update) - ID로 타입 역추적
@@ -223,27 +272,48 @@ class HistoryRepository:
 
         # 1. 기존 상세 파일 로드
         data = self._load_json(detail_file)
-        results = data.get("RESULTS", [])
+        
+        # ✅ [수정 1] create_record와 동일하게 소문자 'results' 키 사용
+        results = data.get("results", [])
 
-        # 2. 해당 코드(code)를 가진 항목 찾기
+        # 2. 해당 코드(code)를 가진 항목 찾기 (PENDING 상태인 항목 찾기)
+        # enumerate를 사용하여 인덱스(target_idx)를 확보
         target_idx = next((i for i, r in enumerate(results) if r.get("CHECK_CODE") == code), -1)
 
+        # ✅ [수정 2] Ansible Payload에서 상세 메시지 추출 로직
+        # Ansible Payload 구조: {"CHECK_CODE": "...", "STATUS": "...", "RESULTS": [{"CURRENT_STATE": "...", ...}]}
+        # 여기서 'RESULTS' 리스트 안의 첫 번째 요소가 실제 메시지를 담고 있음.
+        
+        detail_info = {}
+        if "RESULTS" in item_result and isinstance(item_result["RESULTS"], list) and len(item_result["RESULTS"]) > 0:
+            detail_info = item_result["RESULTS"][0]
+
+        # 업데이트할 데이터 준비
+        new_state_msg = detail_info.get("CURRENT_STATE", "상세 정보 없음")
+        timestamp = item_result.get("TIMESTAMP", "")
+
         if target_idx != -1:
-            # A. 이미 목록에 있으면 -> 업데이트 (덮어쓰기)
-            # 기존 데이터에 새 데이터를 병합 (새 데이터 우선)
-            results[target_idx].update(item_result)
-            results[target_idx]["STATUS"] = item_status  # 상태 강제 업데이트
-            print(f"✅ [Repo] Updated item {code} to {item_status}")
+            # A. 이미 목록에 있으면 -> 해당 인덱스의 값을 갱신 (PENDING -> SUCCESS/FAIL)
+            results[target_idx]["ACTION_STATUS"] = item_status   # 상태 변경
+            results[target_idx]["CURRENT_STATE"] = new_state_msg # 메시지 변경
+            results[target_idx]["TIMESTAMP"] = timestamp         # 시간 기록
+            
+            # Ansible이 보낸 통짜 데이터(item_result)를 덮어쓰지 말고, 필요한 필드만 업데이트해야 깔끔함
+            print(f"✅ [Repo] Updated existing item {code} to {item_status}")
         else:
-            # B. 목록에 없으면 -> 새로 추가 (Append)
-            # (혹시 초기화가 안 된 항목이 들어올 경우를 대비)
-            item_result["CHECK_CODE"] = code
-            item_result["STATUS"] = item_status
-            results.append(item_result)
+            # B. 목록에 없으면 -> 새로 추가 (혹시 모를 예외 상황)
+            new_item = {
+                "CHECK_CODE": code,
+                "ACTION_STATUS": item_status,
+                "CURRENT_STATE": new_state_msg,
+                "TIMESTAMP": timestamp
+            }
+            results.append(new_item)
             print(f"✅ [Repo] Appended new item {code}")
 
         # 3. 변경된 리스트 다시 저장
-        data["RESULTS"] = results
+        # ✅ [수정 3] 소문자 키 'results'에 저장
+        data["results"] = results
         self._save_json(detail_file, data)
 
     # ----------------------------------------------------------------
@@ -322,3 +392,51 @@ class HistoryRepository:
             runningCount=running,
             failCount=fail
         )
+    
+    def get_latest_per_server(self, job_type: JobType=JobType.SCAN) -> List[dict]:
+        # 1. 파일 로드 (기존에 저장된 snake_case 데이터)
+        index_file, _ = self._get_paths(job_type)
+        if not index_file.exists():
+            return []
+
+        data = self._load_json(index_file)
+        # 예: [{"id": "...", "server_name": "...", "timestamp": "...", ...}]
+
+        # 2. 서버별 최신 항목 필터링 (Dictionary 활용)
+        # key: server_name, value: record_dict
+        latest_map = {}
+
+        for record in data:
+            server_name = record.get("server_name")
+            current_ts = record.get("timestamp", "")  # 비교할 시간값
+
+            if not server_name:
+                continue
+
+            # A. 맵에 없으면 추가
+            if server_name not in latest_map:
+                latest_map[server_name] = record
+            else:
+                # B. 이미 있으면 날짜 비교 (문자열 비교 가능: "2026-02-13 14:00" > "13:00")
+                existing_ts = latest_map[server_name].get("timestamp", "")
+                if current_ts > existing_ts:
+                    latest_map[server_name] = record
+
+        # 3. 데이터 포맷 변환 (snake_case DB 데이터 -> camelCase 응답 데이터)
+        result_list = []
+        for item in latest_map.values():
+            transformed_item = {
+                "historyId": item.get("id"),
+                "serverName": item.get("server_name"),
+                "jobType": item.get("job_type", job_type.value), # 저장된게 없으면 요청받은 타입 사용
+                "startedAt": item.get("timestamp"),
+                "durationSec": item.get("duration", 0),
+                "status": item.get("status"),
+                "summary": item.get("summary", {"total": 0, "vulnerable": 0, "critical": 0})
+            }
+            result_list.append(transformed_item)
+
+        # 4. 서버 이름 순 정렬 (옵션)
+        result_list.sort(key=lambda x: x["serverName"])
+
+        return result_list

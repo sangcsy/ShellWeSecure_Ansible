@@ -64,14 +64,14 @@ def run_action(server_name: str, action_codes: List[str]) -> str:
     조치 실행: 별도 History 기록 없이 실행만 함 (필요 시 로직 추가) / 이행점검에 대한 게 있어야 될듯?
     """
     history_id = history_repo.generate_history_id()
-    history_repo.create_record(history_id, server_name, job_type=JobType.ACTION)
+    history_repo.create_record(history_id, server_name, job_type=JobType.ACTION, target_codes=action_codes)
     
-    api_url = f"http://localhost:8000/api/v1/action/check_result/{history_id}/{code}"
+    api_url = f"http://localhost:8000/api/v1/action/check_result/"
 
     extra_vars = f"history_id={history_id} api_url={api_url} target_codes={','.join(action_codes)} job_type=ACTION"
 
     command = [
-        "ansible-playbook", str(settings.PLAYBOOK_PATH / "action.yml"),
+        "ansible-playbook", str(settings.PLAYBOOK_PATH / "simple-action.yml"),
         "-i", str(settings.INVENTORY_PATH),
         "-l", server_name,
         "-e", extra_vars
