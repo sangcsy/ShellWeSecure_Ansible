@@ -14,7 +14,7 @@ class Settings:
     # Ansible Paths
     ANSIBLE_PATH: Path = BASE_DIR / "ansible"
     PLAYBOOK_PATH: Path = ANSIBLE_PATH / "playbooks"
-    INVENTORY_PATH: Path = ANSIBLE_PATH / "inventory"
+    INVENTORY_PATH: Path = ANSIBLE_PATH / "inventory" / "hosts.yml"
 
     # Docs & Data Paths
     DOC_PATH: Path = BASE_DIR / "docs"
@@ -25,7 +25,8 @@ class Settings:
     ACTION_INDEX_PATH: Path = DOC_PATH / "action" / "history_index.json"
     ACTION_RESULTS_PATH: Path = DOC_PATH / "action" / "results"
     METADATA_UNIX_CSV: Path = DOC_PATH / "requirements" / "UNIX.csv"
-
+    DOTENV_PATH: Path = BASE_DIR / "tools" / ".env"
+    
 settings = Settings()
 
 if __name__ == "__main__":

@@ -25,6 +25,13 @@ def run_one_scan(server_name: str):
     """
     특정 서버에 대해 Ansible 진단 실행
     """
+    servers = get_server_list()
+    if server_name not in servers:
+        raise HTTPException(
+            status_code=404,
+            detail=f"서버 '{server_name}'을(를) 찾을 수 없습니다.\n대상 서버: {servers}"
+        )
+
     history_id = run_scan(server_name)
 
     return {
@@ -35,34 +42,38 @@ def run_one_scan(server_name: str):
 
 
 @router.post("/diagnostics/run/all")
-def run_all_diagnostics(background_tasks: BackgroundTasks):
+def run_all_diagnostics():
     """
     모든 서버에 대해 진단 실행
     """
     servers = get_server_list()
 
-    if not servers:
-        raise HTTPException(
-            status_code=404,
-            detail="대상 서버가 없습니다."
-        )
-
+    tasks = []
     for server in servers:
-        background_tasks.add_task(run_scan, server)
+        history_id = run_scan(server)
+        tasks.append(history_id)
 
     return {
         "status": "started",
         "message": "모든 서버에 대한 진단을 시작했습니다.",
         "target_count": len(servers),
-        "targets": servers
+        "targets": servers,
+        "history_ids": tasks
     }
 
 
-@router.post("/diagnostics/action/{server_name}")
+@router.post("/action/run")
 def run_one_action(server_name: str, req: ActionRequest):
     """
     특정 서버에 대해 Ansible 조치 실행
     """
+    servers = get_server_list()
+    if server_name not in servers:
+        raise HTTPException(
+            status_code=404,
+            detail=f"서버 '{server_name}'을(를) 찾을 수 없습니다.\n대상 서버: {servers}"
+        )
+    
     history_id = run_action(server_name, req.target_codes)
 
     return {
@@ -71,8 +82,6 @@ def run_one_action(server_name: str, req: ActionRequest):
         "serverName": server_name
     }
 
-
-@router.post("/diagnostics/action/{server_name}")
 # --------------------------------------------------
 # 2. Ansible 결과 수신 API (Callback)
 # --------------------------------------------------

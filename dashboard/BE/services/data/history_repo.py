@@ -60,6 +60,23 @@ class HistoryRepository:
     # ----------------------------------------------------------------
     # 스키마 변환
     # ----------------------------------------------------------------
+    def _map_status(self, raw_status: str) -> str:
+        """
+        영문 상태값(Ansible/DB)을 프론트엔드용 한글(Enum)로 변환
+        Pydantic 유효성 검사를 통과하기 위해 반드시 '완료', '진행중', '실패' 중 하나를 반환
+        """
+        s = raw_status.upper().strip() # 대소문자 무시 및 공백 제거
+        
+        if s in ['SUCCESS', 'OK', 'PASS', '완료']:
+            return HomeStatus.SUCCESS
+        elif s in ['RUNNING', 'PROCESS', '진행중']:
+            return HomeStatus.RUNNING
+        elif s in ['FAIL', 'FAILED', 'ERROR', '실패']:
+            return HomeStatus.FAILED
+        
+        # 매칭되는 게 없으면 기본적으로 '실패' (또는 '진행중') 처리
+        return "매칭 안됨"
+    
     def _record_to_schema(self, record: Dict) -> HistoryItem:
         summary_data = record.get("summary", {})
         j_type = JobType(record.get("job_type", "SCAN"))
@@ -70,7 +87,7 @@ class HistoryRepository:
             jobType=j_type,
             startedAt=record["timestamp"],
             durationSec=record.get("duration", 0),
-            status=record["status"],
+            status= self._map_status(record["status"]),
             summary=HistorySummary(
                 total=summary_data.get("total", 0),
                 vulnerable=summary_data.get("vulnerable", 0),
@@ -289,16 +306,15 @@ class HistoryRepository:
         fail = 0
 
         for record in history_list:
-            status = record.get("status", "")
+            print(record)
+            status = self._map_status(record.get("status", ""))
 
-            if status == HomeStatus.SUCCESS.value:  # "SUCCESS"
+            if status == "완료":
                 success += 1
-            elif status == HomeStatus.RUNNING.value: # "RUNNING"
+            elif status == "진행중":
                 running += 1
-            elif status == HomeStatus.FAIL.value:    # "FAIL"
-                fail += 1
-            else:
-                pass 
+            elif status == "실패":
+                fail += 1 
 
         return DashboardGlobalStats(
             totalHistory=total,
