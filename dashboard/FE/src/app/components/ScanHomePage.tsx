@@ -447,7 +447,11 @@ useEffect(() => {
                                 e.stopPropagation();
                                 handleOpenHistory(item.historyId);
                               }}
-                              className={`px-2 py-1 rounded border ${borderColor} ${hoverBg} transition-colors flex items-center gap-1 text-xs`}
+                              className={`px-2 py-1 rounded border transition-colors inline-flex items-center gap-1 whitespace-nowrap text-xs ${
+                                isDarkMode
+                                  ? "border-cyan-800/60 bg-cyan-500/10 text-cyan-300 hover:bg-cyan-500/20"
+                                  : "border-cyan-300 bg-cyan-50 text-cyan-700 hover:bg-cyan-100"
+                              }`}
                             >
                               <ArrowRight className="size-3" />
                               상세
@@ -534,7 +538,11 @@ useEffect(() => {
                           setServerFilter("전체");
                           setStatusFilter("전체");
                         }}
-                        className={`px-2 py-1 rounded border ${borderColor} ${hoverBg} transition-colors text-xs`}
+                        className={`px-2 py-1 rounded border text-xs transition-colors ${
+                          isDarkMode
+                            ? "border-orange-900/50 bg-orange-500/10 text-orange-300 hover:bg-orange-500/20"
+                            : "border-orange-300 bg-orange-50 text-orange-700 hover:bg-orange-100"
+                        }`}
                       >
                         초기화
                       </button>
@@ -544,7 +552,16 @@ useEffect(() => {
               </div>
 
               <div className="flex-1 overflow-auto min-h-0">
-                <table className="w-full text-xs">
+                <table className="w-full min-w-[980px] table-fixed text-xs">
+                  <colgroup>
+                    <col className="w-[110px]" />
+                    <col className="w-[92px]" />
+                    <col />
+                    <col className="w-[128px]" />
+                    <col className="w-[170px]" />
+                    <col className="w-[190px]" />
+                    <col className="w-[90px]" />
+                  </colgroup>
                   <thead className={`sticky top-0 ${tableHeadBg}`}>
                     <tr className={`border-b ${borderColor} ${textSecondary}`}>
                       <th className="text-left py-2.5 px-3 font-normal">날짜</th>
@@ -577,15 +594,15 @@ useEffect(() => {
                             role="button"
                             aria-label={`${h.displayName || h.serverName} 진단 상세 보기`}
                           >
-                            <td className={`py-3 px-3 ${textSecondary}`}>{date}</td>
-                            <td className={`py-3 px-3 ${textSecondary}`}>{time}</td>
+                            <td className={`py-3 px-3 ${textSecondary} whitespace-nowrap`}>{date}</td>
+                            <td className={`py-3 px-3 ${textSecondary} whitespace-nowrap`}>{time}</td>
                             <td className="py-3 px-3">
                               <div className={textPrimary}>{h.displayName || h.serverName}</div>
                               <div className={`text-xs ${textSecondary}`}>
                                 {serverByName[h.serverName]?.ip ?? "-"}
                               </div>
                             </td>
-                            <td className="py-3 px-3">
+                            <td className="py-3 px-3 whitespace-nowrap">
                               <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 ${getScanStatusBadgeMeta(h.status, isDarkMode).className}`}>
                                 {(() => {
                                   const ScanStatusIcon = getScanStatusBadgeMeta(h.status, isDarkMode).icon;
@@ -594,7 +611,7 @@ useEffect(() => {
                                 {h.status}
                               </span>
                             </td>
-                            <td className={`py-3 px-3 ${textSecondary}`}>
+                            <td className={`py-3 px-3 ${textSecondary} whitespace-nowrap`}>
                               {sum ? (
                                 <div className="flex items-center gap-2 flex-wrap">
                                   <span>항목 {sum.total}</span>
@@ -605,14 +622,18 @@ useEffect(() => {
                                 "-"
                               )}
                             </td>
-                            <td className={`py-3 px-3 ${textSecondary}`}>{h.historyId}</td>
+                            <td className={`py-3 px-3 ${textSecondary} whitespace-nowrap`}>{h.historyId}</td>
                             <td className="py-3 px-3">
                               <button
                                 onClick={(e) => {
                                   e.stopPropagation();
                                   handleOpenHistory(h.historyId);
                                 }}
-                                className={`px-2 py-1 rounded border ${borderColor} ${hoverBg} transition-colors flex items-center gap-1 text-xs`}
+                                className={`px-2 py-1 rounded border transition-colors inline-flex items-center gap-1 whitespace-nowrap text-xs ${
+                                  isDarkMode
+                                    ? "border-cyan-800/60 bg-cyan-500/10 text-cyan-300 hover:bg-cyan-500/20"
+                                    : "border-cyan-300 bg-cyan-50 text-cyan-700 hover:bg-cyan-100"
+                                }`}
                               >
                                 <ArrowRight className="size-3" />
                                 상세

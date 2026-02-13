@@ -3,7 +3,6 @@ import { useState, useEffect, useMemo } from "react";
 import {
   Shield,
   Terminal,
-  Activity,
   Database,
   Search,
   X,
@@ -18,7 +17,7 @@ import {
   CircleHelp,
   Ban,
 } from "lucide-react";
-import { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from "recharts";
+import { PieChart, Pie, Cell, Tooltip, ResponsiveContainer } from "recharts";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "./ui/dialog";
 import {
   AlertDialog,
@@ -255,9 +254,20 @@ const getStatusBadgeMeta = (status: Status, isDark: boolean) => {
 
 const getStatusLabel = (status: Status) => (status === "수동 확인 필요" ? "수동 확인" : status);
 
-const shortenLabel = (label: string, max = 8) => {
-  if (label.length <= max) return label;
-  return `${label.slice(0, max)}…`;
+const splitDateTime = (value: string) => {
+  if (!value) return { date: "-", time: "-" };
+  const raw = value.trim();
+  if (!raw) return { date: "-", time: "-" };
+  if (raw.includes("T")) {
+    const normalized = raw.replace("Z", "").split(".")[0];
+    const [date = "-", time = "-"] = normalized.split("T");
+    return { date, time: time || "-" };
+  }
+  if (raw.includes(" ")) {
+    const [date = "-", time = "-"] = raw.split(" ");
+    return { date, time: time || "-" };
+  }
+  return { date: raw, time: "-" };
 };
 
 // 기준상태
@@ -380,7 +390,6 @@ export function SecurityDashboard() {
   const {
     vulnerabilities,
     stats,
-    categoryDist,
     historyServerName,
     historyDisplayName,
     isLoading,
@@ -426,7 +435,7 @@ export function SecurityDashboard() {
   const vulnerableCount = stats?.vulnerable ?? sourceVulnerabilities.filter(v => v.status === "취약").length;
   const manualCheckCount = sourceVulnerabilities.filter(v => v.status === "수동 확인 필요").length;
   const goodCount = stats?.good ?? sourceVulnerabilities.filter(v => v.status === "양호").length;
-  const showSkeleton = isLoading && sourceVulnerabilities.length === 0 && !stats && categoryDist.length === 0;
+  const showSkeleton = isLoading && sourceVulnerabilities.length === 0 && !stats;
 
   // 카테고리 목록
   const categories = useMemo(
@@ -445,25 +454,6 @@ export function SecurityDashboard() {
     ],
     [sourceVulnerabilities]
   );
-
-  // 카테고리별 데이터
-  const categoryData = useMemo(
-    () =>
-      categoryDist.length > 0
-        ? categoryDist.map((x) => ({ category: x.category, count: x.total }))
-        : Array.from(new Set(sourceVulnerabilities.map((v) => v.category))).map((cat) => ({
-            category: cat,
-            count: sourceVulnerabilities.filter((v) => v.category === cat).length,
-          })),
-    [categoryDist, sourceVulnerabilities]
-  );
-  const categoryChartData = useMemo(() => {
-    const sorted = [...categoryData].sort((a, b) => b.count - a.count);
-    const top = sorted.slice(0, 6);
-    if (sorted.length <= 6) return top;
-    const rest = sorted.slice(6).reduce((sum, item) => sum + item.count, 0);
-    return [...top, { category: "기타", count: rest }];
-  }, [categoryData]);
 
   const theme = getDashboardTheme(isDarkMode);
   const { bgColor, cardBg, borderColor, textPrimary, textSecondary, hoverBg, panelShadow, tableHeadBg, dividerTone } = theme;
@@ -1019,7 +1009,7 @@ if (osMatch) {
             </div>
 
             {/* Status Distribution Chart */}
-            <div className={`border ${borderColor} ${cardBg} ${panelShadow} p-3 flex flex-col h-[240px]`}>
+            <div className={`border ${borderColor} ${cardBg} ${panelShadow} p-3 flex flex-col flex-1 min-h-0`}>
               <div className={`text-xs ${textSecondary} mb-2 flex items-center gap-2 shrink-0`}>
                 <Database className="size-3" />
                 <span>상태별 분포</span>
@@ -1035,10 +1025,10 @@ if (osMatch) {
                     <Pie
                       data={statusData}
                       cx="50%"
-                      cy="50%"
+                      cy="46%"
                       labelLine={false}
                       label={false}
-                      outerRadius="70%"
+                      outerRadius="74%"
                       fill="#8884d8"
                       dataKey="value"
                       stroke={isDarkMode ? "#18181b" : "#ffffff"}
@@ -1066,7 +1056,7 @@ if (osMatch) {
                 </ResponsiveContainer>
                 )}
               </div>
-              <div className="mt-2 grid grid-cols-2 gap-1 text-[11px]">
+              <div className="mt-2 shrink-0 grid grid-cols-2 gap-x-2 gap-y-1 text-[11px]">
                 {statusData
                   .filter((item) => item.value > 0)
                   .map((item) => (
@@ -1076,54 +1066,6 @@ if (osMatch) {
                       <span className={textPrimary}>{item.value}</span>
                     </div>
                   ))}
-              </div>
-            </div>
-
-            {/* Category Distribution Chart */}
-            <div className={`border ${borderColor} ${cardBg} ${panelShadow} p-3 flex flex-col flex-1 min-h-0`}>
-              <div className={`text-xs ${textSecondary} mb-2 flex items-center gap-2 shrink-0`}>
-                <Activity className="size-3" />
-                <span>카테고리별 분포</span>
-              </div>
-              <div className="flex-1 min-h-0">
-                {showSkeleton ? (
-                  <div className="h-full space-y-2">
-                    <Skeleton className="h-4 w-full" />
-                    <Skeleton className="h-4 w-5/6" />
-                    <Skeleton className="h-4 w-3/4" />
-                    <Skeleton className="h-4 w-2/3" />
-                  </div>
-                ) : (
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={categoryChartData}>
-                    <CartesianGrid strokeDasharray="3 3" stroke={isDarkMode ? "#27272a" : "#e5e7eb"} />
-                    <XAxis
-                      dataKey="category"
-                      stroke={isDarkMode ? "#52525b" : "#9ca3af"}
-                      tickFormatter={(value) => shortenLabel(String(value), 7)}
-                      minTickGap={18}
-                      style={{ fontSize: '10px', fontFamily: 'monospace' }}
-                    />
-                    <YAxis stroke={isDarkMode ? "#52525b" : "#9ca3af"} style={{ fontSize: '10px', fontFamily: 'monospace' }} />
-                    <Tooltip
-                      cursor={{ fill: isDarkMode ? 'rgba(39,39,42,0.35)' : 'rgba(148,163,184,0.18)' }}
-                      contentStyle={{
-                        backgroundColor: isDarkMode ? '#09090b' : '#ffffff',
-                        border: `1px solid ${isDarkMode ? '#27272a' : '#e5e7eb'}`,
-                        borderRadius: '8px',
-                        boxShadow: isDarkMode ? '0 8px 24px rgba(0,0,0,0.45)' : '0 8px 24px rgba(15,23,42,0.12)',
-                        fontFamily: 'monospace',
-                        fontSize: '12px',
-                        color: isDarkMode ? '#e5e7eb' : '#111827'
-                      }}
-                      itemStyle={{ color: isDarkMode ? '#e5e7eb' : '#111827' }}
-                      labelStyle={{ color: isDarkMode ? '#f3f4f6' : '#0f172a', fontWeight: 600 }}
-                      labelFormatter={(value) => `카테고리: ${String(value)}`}
-                    />
-                    <Bar dataKey="count" fill="#f97316" />
-                  </BarChart>
-                </ResponsiveContainer>
-                )}
               </div>
             </div>
           </div>
@@ -1149,7 +1091,11 @@ if (osMatch) {
                     </button>
                     <button
                       onClick={downloadXLSX}
-                      className={`px-3 py-1 rounded border ${borderColor} ${hoverBg} flex items-center gap-1 text-xs transition-colors`}
+                      className={`px-3 py-1 rounded border flex items-center gap-1 text-xs transition-colors ${
+                        isDarkMode
+                          ? "border-cyan-800/60 bg-cyan-500/10 text-cyan-300 hover:bg-cyan-500/20"
+                          : "border-cyan-300 bg-cyan-50 text-cyan-700 hover:bg-cyan-100"
+                      }`}
                     >
                       <Download className="size-3" />
                       XLSX 다운로드
@@ -1218,7 +1164,11 @@ if (osMatch) {
                             setSeverityFilter("전체");
                             setSearchQuery("");
                           }}
-                          className={`px-2 py-1 rounded border ${borderColor} ${hoverBg} flex items-center gap-1`}
+                          className={`px-2 py-1 rounded border text-xs transition-colors flex items-center gap-1 ${
+                            isDarkMode
+                              ? "border-orange-900/50 bg-orange-500/10 text-orange-300 hover:bg-orange-500/20"
+                              : "border-orange-300 bg-orange-50 text-orange-700 hover:bg-orange-100"
+                          }`}
                         >
                           <X className="size-3" />
                           초기화
@@ -1229,11 +1179,7 @@ if (osMatch) {
                     <button
                       type="button"
                       onClick={() => setIsChatbotSheetOpen(true)}
-                      className={`ml-auto inline-flex items-center gap-1 rounded border px-2 py-1 text-xs ${
-                        isDarkMode
-                          ? "border-zinc-700 bg-zinc-900/70 text-orange-300 hover:bg-zinc-800"
-                          : "border-slate-300 bg-white text-orange-600 hover:bg-slate-50"
-                      }`}
+                      className={`ml-auto inline-flex items-center gap-1 rounded border px-2 py-1 text-xs ${borderColor} ${cardBg} ${hoverBg} text-orange-500 transition-colors`}
                       aria-label="보안 AI 어시스턴트 열기"
                     >
                       <Bot className="size-3" />
@@ -1244,7 +1190,16 @@ if (osMatch) {
               </div>
 
               <div className="flex-1 overflow-auto min-h-0">
-                <table className="w-full text-xs">
+                <table className="w-full min-w-[940px] table-fixed text-xs">
+                  <colgroup>
+                    <col className="w-[88px]" />
+                    <col />
+                    <col className="w-[120px]" />
+                    <col className="w-[128px]" />
+                    <col className="w-[96px]" />
+                    <col className="w-[140px]" />
+                    <col className="w-[96px]" />
+                  </colgroup>
                   <thead className={`sticky top-0 ${tableHeadBg}`}>
                     <tr className={`border-b ${borderColor} ${textSecondary}`}>
                       <th className="text-left py-2.5 px-3 font-normal whitespace-nowrap w-[92px]">코드</th>
@@ -1252,8 +1207,8 @@ if (osMatch) {
                       <th className="text-left py-2.5 px-3 font-normal">카테고리</th>
                       <th className="text-left py-2.5 px-3 font-normal whitespace-nowrap w-[128px]">상태</th>
                       <th className="text-left py-2.5 px-3 font-normal whitespace-nowrap w-[96px]">심각도</th>
-                      <th className="text-left py-2.5 px-3 font-normal">날짜</th>
-                      <th className="text-left py-2.5 px-3 font-normal"></th>
+                      <th className="text-left py-2.5 px-3 font-normal whitespace-nowrap w-[140px]">날짜/시간</th>
+                      <th className="text-left py-2.5 px-3 font-normal whitespace-nowrap w-[96px]"></th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1271,6 +1226,7 @@ if (osMatch) {
                         {(() => {
                           const statusBadge = getStatusBadgeMeta(vuln.status, isDarkMode);
                           const StatusIcon = statusBadge.icon;
+                          const { date, time } = splitDateTime(vuln.discoveredDate);
                           return (
                             <>
                         <td className="py-3 px-3 whitespace-nowrap">
@@ -1292,11 +1248,18 @@ if (osMatch) {
                             ● {getSeverityLabel(vuln.severity)}
                           </span>
                         </td>
-                        <td className={`py-3 px-3 ${textSecondary}`}>{vuln.discoveredDate}</td>
-                        <td className="py-3 px-3">
+                        <td className={`py-3 px-3 ${textSecondary} whitespace-nowrap`}>
+                          <div>{date}</div>
+                          <div className={dividerTone}>{time}</div>
+                        </td>
+                        <td className="py-3 px-3 whitespace-nowrap">
                           <button
                             onClick={() => openDetail(vuln)}
-                            className={`px-2 py-1 rounded border ${borderColor} ${hoverBg} flex items-center gap-1 text-xs`}
+                            className={`px-2 py-1 rounded border inline-flex items-center gap-1 whitespace-nowrap text-xs transition-colors ${
+                              isDarkMode
+                                ? "border-cyan-800/60 bg-cyan-500/10 text-cyan-300 hover:bg-cyan-500/20"
+                                : "border-cyan-300 bg-cyan-50 text-cyan-700 hover:bg-cyan-100"
+                            }`}
                           >
                             <Eye className="size-3" />
                             상세
@@ -1357,7 +1320,7 @@ if (osMatch) {
           }
         }}
       >
-        <DialogContent className={`max-w-2xl ${isDarkMode ? "bg-[#11161a] border-[#2a3339]" : "bg-white border-[#cfd8de]"} ${textPrimary} font-mono`}>
+        <DialogContent className={`max-w-2xl ${cardBg} ${borderColor} ${textPrimary} font-mono`}>
           {selectedVuln && (
             <>
               <DialogHeader>
@@ -1469,7 +1432,7 @@ if (osMatch) {
           setPostActionOpen(open);
         }}
       >
-        <AlertDialogContent className={`${isDarkMode ? "bg-[#11161a] border-[#2a3339]" : "bg-white border-[#cfd8de]"} ${textPrimary}`}>
+        <AlertDialogContent className={`${cardBg} ${borderColor} ${textPrimary}`}>
           <AlertDialogHeader>
             <AlertDialogTitle>조치가 완료되었습니다.</AlertDialogTitle>
             <AlertDialogDescription>

@@ -39,7 +39,7 @@ export function AppHeader({
   }, []);
 
   const theme = getDashboardTheme(isDarkMode);
-  const { borderColor, textPrimary, textSecondary, hoverBg } = theme;
+  const { cardBg, borderColor, textPrimary, textSecondary, hoverBg } = theme;
 
   return (
     <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -60,7 +60,7 @@ export function AppHeader({
           type="button"
           onClick={onToggleDarkMode}
           aria-label={isDarkMode ? "라이트 모드로 전환" : "다크 모드로 전환"}
-          className={`p-2 rounded border ${borderColor} ${hoverBg}`}
+          className={`p-2 rounded border transition-colors ${borderColor} ${cardBg} ${hoverBg} ${textPrimary}`}
         >
           {isDarkMode ? <Sun className="size-4" /> : <Moon className="size-4" />}
         </button>

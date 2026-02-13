@@ -260,13 +260,21 @@ export function RemediationModal({
                 disabled={headerDisabled || items.length === 0}
                 className={[
                     "h-8 px-3 text-xs rounded border transition-colors",
-                    isDarkMode
-                    ? "border-[#2a3339] bg-[#161d22] text-[#f1f5f9] hover:bg-[#1b252d]"
-                    : "border-[#cfd8de] bg-[#ffffff] text-[#1f2a33] hover:bg-[#eef3f6]",
+                    allChecked
+                    ? (
+                        isDarkMode
+                          ? "border-red-800/60 bg-red-500/15 text-red-200 hover:bg-red-500/25"
+                          : "border-red-300 bg-red-50 text-red-700 hover:bg-red-100"
+                      )
+                    : (
+                        isDarkMode
+                          ? "border-green-800/60 bg-green-500/15 text-green-200 hover:bg-green-500/25"
+                          : "border-green-300 bg-green-50 text-green-700 hover:bg-green-100"
+                      ),
                     "disabled:opacity-40 disabled:cursor-not-allowed",
                 ].join(" ")}
                 >
-                {allChecked ? "모두 해제" : "모두 체크"}
+                {allChecked ? "모두 해제" : "모두 선택"}
             </Button>
 
 
@@ -420,8 +428,8 @@ export function RemediationModal({
                             className={[
                                 "h-8 px-3 text-[11px] rounded border transition-colors flex items-center gap-2",
                                 isDarkMode
-                                ? "border-[#2a3339] bg-[#161d22] text-[#f1f5f9] hover:bg-[#1b252d]"
-                                : "border-[#cfd8de] bg-[#ffffff] text-[#1f2a33] hover:bg-[#eef3f6]",
+                                ? "border-cyan-800/60 bg-cyan-500/10 text-cyan-300 hover:bg-cyan-500/20"
+                                : "border-cyan-300 bg-cyan-50 text-cyan-700 hover:bg-cyan-100",
                                 "disabled:opacity-40 disabled:cursor-not-allowed",
                             ].join(" ")}
                             >
