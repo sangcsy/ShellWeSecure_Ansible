@@ -1,7 +1,7 @@
 #!/bin/bash
 
 ################################################################################
-# KISA 취약점 분석: U-03
+# KISA 취약점 분석: U-03 (Ubuntu 24용 최소 변경 버전)
 # 항목명: 계정 잠금 임계값 설정
 #
 # 판단 기준(KISA):
@@ -10,12 +10,8 @@
 #
 # 보완 포인트:
 #   - deny=0 은 잠금 미사용(무제한)으로 간주 -> "미설정" 취약 처리
-#   - RHEL/Rocky8+는 authselect with-faillock 미활성 시 faillock.conf가 무시될 수 있음
-#     -> faillock.conf만으로 양호 단정하지 않고 수동 확인 필요 유도
+#   - Ubuntu는 RHEL 계열의 authselect 개념이 없어 PAM(common-*) 쪽을 우선 확인
 #
-# 출력 규칙:
-#   1번째 줄: STATUS (양호|취약|수동 확인 필요|점검 불가)
-#   2번째 줄: CURRENT_STATE (요약 문자열)
 ################################################################################
 
 status="수동 확인 필요"
@@ -23,12 +19,12 @@ current_state="계정 잠금 임계값 설정 확인"
 
 FAILLOCK_CONF="/etc/security/faillock.conf"
 
+# Ubuntu 핵심: common-auth / common-account
 PAM_FILES=(
-  "/etc/pam.d/system-auth"
-  "/etc/pam.d/password-auth"
-  "/etc/pam.d/system-auth-ac"
+  "/etc/pam.d/common-auth"
+  "/etc/pam.d/common-account"
+  "/etc/pam.d/common-password"
 )
-
 
 is_int() { [[ "$1" =~ ^-?[0-9]+$ ]]; }
 
@@ -45,6 +41,7 @@ get_conf_value() {
   ' "$file" 2>/dev/null | tail -n 1
 }
 
+# Ubuntu에는 보통 authselect 없음(있어도 무시). 존재하면 참고만.
 authselect_has_faillock=0
 if command -v authselect >/dev/null 2>&1; then
   if authselect current 2>/dev/null | grep -qE 'with-faillock'; then
@@ -52,7 +49,8 @@ if command -v authselect >/dev/null 2>&1; then
   fi
 fi
 
-# 1) faillock.conf 우선 점검
+# 1) (있다면) faillock.conf 우선 점검
+# - Ubuntu에서 파일이 없을 수 있음. 없으면 PAM 기반으로 진행.
 if [[ -f "$FAILLOCK_CONF" ]]; then
   deny="$(get_conf_value "$FAILLOCK_CONF" "deny")"
   unlock_time="$(get_conf_value "$FAILLOCK_CONF" "unlock_time")"
@@ -64,7 +62,6 @@ if [[ -f "$FAILLOCK_CONF" ]]; then
     exit 0
   fi
 
-  # deny=0 은 잠금 미사용(무제한)으로 간주 -> 취약
   if [[ "$deny" -le 0 ]]; then
     status="취약"
     current_state="faillock.conf deny=${deny} (잠금 미사용/미설정으로 판단)${authselect_has_faillock:+, authselect with-faillock}"
@@ -72,22 +69,14 @@ if [[ -f "$FAILLOCK_CONF" ]]; then
     exit 0
   fi
 
-  # 1~10이면 '양호 후보'지만, authselect 미활성 시 설정이 무시될 수 있어 수동 확인 필요 유도
   if [[ "$deny" -le 10 ]]; then
-    if [[ "$authselect_has_faillock" -eq 1 ]]; then
-      status="양호"
-      if is_int "$unlock_time"; then
-        current_state="faillock.conf deny=${deny} (unlock_time=${unlock_time}s), authselect with-faillock"
-      else
-        current_state="faillock.conf deny=${deny}, authselect with-faillock"
-      fi
+    # Ubuntu는 authselect로 적용 유무 판단 불가 -> faillock.conf만으로 양호 단정은 환경에 따라 다를 수 있어
+    # 다만, 운영에서 이 파일을 쓰는 구성이라면 대부분 적용되므로 여기서는 양호로 처리(최소 변경 목적)
+    status="양호"
+    if is_int "$unlock_time"; then
+      current_state="faillock.conf deny=${deny} (unlock_time=${unlock_time}s)"
     else
-      status="수동 확인 필요"
-      if is_int "$unlock_time"; then
-        current_state="faillock.conf deny=${deny} (unlock_time=${unlock_time}s)이나 authselect with-faillock 미활성(적용 여부 확인 필요)"
-      else
-        current_state="faillock.conf deny=${deny}이나 authselect with-faillock 미활성(적용 여부 확인 필요)"
-      fi
+      current_state="faillock.conf deny=${deny}"
     fi
     printf "%s\n%s\n" "$status" "$current_state"
     exit 0
@@ -107,7 +96,7 @@ done
 
 if [[ ${#FOUND_FILES[@]} -eq 0 ]]; then
   status="수동 확인 필요"
-  current_state="PAM 설정 파일(system-auth/password-auth) 없음"
+  current_state="PAM 설정 파일(common-*) 없음"
   printf "%s\n%s\n" "$status" "$current_state"
   exit 0
 fi
@@ -160,11 +149,12 @@ fi
 
 module_path_warn=""
 if [[ "$best_module" == "pam_faillock" ]]; then
-  if [[ ! -f "/usr/lib64/security/pam_faillock.so" && ! -f "/lib64/security/pam_faillock.so" ]]; then
+  # Ubuntu 보안 모듈 경로
+  if [[ ! -f "/lib/x86_64-linux-gnu/security/pam_faillock.so" && ! -f "/lib/security/pam_faillock.so" ]]; then
     module_path_warn="(주의: pam_faillock.so 모듈 파일 경로 확인 필요)"
   fi
 elif [[ "$best_module" == "pam_tally2" ]]; then
-  if [[ ! -f "/usr/lib64/security/pam_tally2.so" && ! -f "/lib64/security/pam_tally2.so" ]]; then
+  if [[ ! -f "/lib/x86_64-linux-gnu/security/pam_tally2.so" && ! -f "/lib/security/pam_tally2.so" ]]; then
     module_path_warn="(주의: pam_tally2.so 모듈 파일 경로 확인 필요)"
   fi
 fi

@@ -1,147 +1,167 @@
 #!/bin/bash
 
 ################################################################################
-# KISA 취약점 분석: U-43
+# KISA 취약점 분석: U-43 (Ubuntu 24)
 # 항목명: NIS, NIS+ 점검
 # 점검 내용: 안전하지 않은 NIS 서비스 비활성화, 불가피 사용 시 NIS+ 사용 여부 점검
 # 판단 기준:
 #   양호: NIS 서비스가 비활성화되어 있거나, 불가피하게 사용 시 NIS+ 서비스를 사용하는 경우
 #   취약: NIS 서비스가 활성화된 경우
-# 위험도: 상
+# 출력 규칙:
+#   1번째 줄: STATUS (양호|취약|수동 확인 필요|점검 불가)
+#   2번째 줄: CURRENT_STATE (요약 문자열)
 ################################################################################
 
 status="양호"
-current_state="NIS 비활성화로 판단"
+current_state="NIS/NIS+ 서비스 미사용"
 
-# KISA 기준 NIS 관련 서비스/데몬
-# systemd 서비스명과 프로세스명 매핑
-declare -A nis_services=(
-  ["ypserv"]="ypserv"           # NIS 서버
-  ["ypbind"]="ypbind"           # NIS 클라이언트
-  ["ypxfrd"]="ypxfrd"           # NIS 맵 전송
-  ["yppasswdd"]="rpc.yppasswdd" # 비밀번호 변경
-  ["ypupdated"]="rpc.ypupdated" # 맵 업데이트
+has_cmd() { command -v "$1" >/dev/null 2>&1; }
+
+# Ubuntu에서 주로 등장하는 NIS 관련 구성요소(서비스/프로세스)
+nis_units=(
+  ypserv.service
+  ypbind.service
+  ypxfrd.service
+  rpc-ypxfrd.service
+  yppasswdd.service
+  rpc-yppasswdd.service
+  ypupdated.service
+  rpc-ypupdated.service
 )
 
-# NIS+ 서비스
-declare -A nisplus_services=(
-  ["rpc-nisd"]="rpc.nisd"       # NIS+ 데몬
+nis_procs=(
+  ypserv
+  ypbind
+  ypxfrd
+  rpc.yppasswdd
+  rpc.ypupdated
 )
 
-nis_active=()
-nisplus_active=()
+# NIS+ (Ubuntu에서 거의 없지만, 기준 반영)
+nisplus_units=(
+  rpc-nisd.service
+)
+
+nisplus_procs=(
+  rpc.nisd
+)
+
+nis_hits=()
+nisplus_hits=()
+manual_notes=()
 
 # --------------------------------------------------
-# 1) systemd 기반 검사
+# 1) systemd 기반 점검 (active/enabled)
 # --------------------------------------------------
-if command -v systemctl >/dev/null 2>&1; then
-  # NIS 서비스 확인
-  for svc_name in "${!nis_services[@]}"; do
-    if systemctl is-active --quiet "${svc_name}.service" 2>/dev/null; then
-      nis_active+=("systemd:${svc_name}")
+if has_cmd systemctl; then
+  for u in "${nis_units[@]}"; do
+    if systemctl is-active --quiet "$u" 2>/dev/null; then
+      nis_hits+=("systemd:active:${u}")
+    fi
+    if systemctl is-enabled --quiet "$u" 2>/dev/null; then
+      nis_hits+=("systemd:enabled:${u}")
     fi
   done
-  
-  # NIS+ 서비스 확인
-  for svc_name in "${!nisplus_services[@]}"; do
-    if systemctl is-active --quiet "${svc_name}.service" 2>/dev/null; then
-      nisplus_active+=("systemd:${svc_name}")
+
+  for u in "${nisplus_units[@]}"; do
+    if systemctl is-active --quiet "$u" 2>/dev/null; then
+      nisplus_hits+=("systemd:active:${u}")
+    fi
+    if systemctl is-enabled --quiet "$u" 2>/dev/null; then
+      nisplus_hits+=("systemd:enabled:${u}")
     fi
   done
+else
+  manual_notes+=("systemctl 없음")
 fi
 
 # --------------------------------------------------
-# 2) 프로세스 기반 검사
+# 2) 프로세스 기반 점검
 # --------------------------------------------------
-if command -v ps >/dev/null 2>&1; then
-  ps_output=$(ps -eo comm,args 2>/dev/null)
-  
-  # NIS 프로세스 확인
-  for proc_name in "${nis_services[@]}"; do
-    if echo "$ps_output" | grep -v grep | grep -qE "(^|/)${proc_name}(\$|[[:space:]])"; then
-      # 이미 systemd로 탐지되었는지 확인
-      already_detected=false
-      for detected in "${nis_active[@]}"; do
-        if [[ "$detected" == *"${proc_name}"* ]]; then
-          already_detected=true
-          break
-        fi
-      done
-      
-      if [[ "$already_detected" == false ]]; then
-        nis_active+=("process:${proc_name}")
-      fi
+if has_cmd ps; then
+  ps_out="$(ps -eo comm,args 2>/dev/null)"
+
+  for p in "${nis_procs[@]}"; do
+    if echo "$ps_out" | grep -qE "(^|[[:space:]]|/)${p}([[:space:]]|$)"; then
+      nis_hits+=("process:${p}")
     fi
   done
-  
-  # NIS+ 프로세스 확인
-  for proc_name in "${nisplus_services[@]}"; do
-    if echo "$ps_output" | grep -v grep | grep -qE "(^|/)${proc_name}(\$|[[:space:]])"; then
-      already_detected=false
-      for detected in "${nisplus_active[@]}"; do
-        if [[ "$detected" == *"${proc_name}"* ]]; then
-          already_detected=true
-          break
-        fi
-      done
-      
-      if [[ "$already_detected" == false ]]; then
-        nisplus_active+=("process:${proc_name}")
-      fi
+
+  for p in "${nisplus_procs[@]}"; do
+    if echo "$ps_out" | grep -qE "(^|[[:space:]]|/)${p}([[:space:]]|$)"; then
+      nisplus_hits+=("process:${p}")
     fi
   done
+else
+  manual_notes+=("ps 없음")
 fi
 
 # --------------------------------------------------
-# 3) ypwhich로 NIS 바인딩 확인 (클라이언트 검증)
+# 3) NIS 바인딩 여부(클라이언트) - ypwhich
 # --------------------------------------------------
-if command -v ypwhich >/dev/null 2>&1; then
+if has_cmd ypwhich; then
   if ypwhich >/dev/null 2>&1; then
-    # NIS 서버에 바인딩되어 있음
-    if ! printf "%s\n" "${nis_active[@]}" | grep -q "ypbind"; then
-      nis_active+=("ypwhich:NIS서버바인딩됨")
-    fi
+    nis_hits+=("ypwhich:NIS서버바인딩됨")
   fi
 fi
 
 # --------------------------------------------------
-# 4) /etc/defaultdomain 파일 확인 (NIS 도메인 설정)
+# 4) 설정 기반 보조 점검(오탐 방지용: '정황'만 표시)
+#   - /etc/nsswitch.conf 에 nis/yp 항목 존재
+#   - /etc/yp.conf 존재
+#   - NIS 도메인 설정(domainname)
 # --------------------------------------------------
-if [[ -f /etc/defaultdomain ]]; then
-  nis_domain=$(cat /etc/defaultdomain 2>/dev/null | tr -d '[:space:]')
-  if [[ -n "$nis_domain" ]]; then
-    # NIS 도메인이 설정되어 있으면 NIS 사용 가능성 높음
-    if (( ${#nis_active[@]} == 0 )); then
-      nis_active+=("config:/etc/defaultdomain설정됨(${nis_domain})")
-    fi
+if [[ -r /etc/nsswitch.conf ]]; then
+  if grep -Eiq '^[[:space:]]*(passwd|group|shadow)[[:space:]]*:[^#]*(\bnis\b|\byp\b)' /etc/nsswitch.conf; then
+    # 서비스가 안 떠도 "사용 가능성"은 있으니 수동 확인 메모로만 남김
+    manual_notes+=("nsswitch:nis/yp 사용 흔적")
+  fi
+fi
+
+if [[ -f /etc/yp.conf ]]; then
+  manual_notes+=("config:/etc/yp.conf 존재")
+fi
+
+if has_cmd domainname; then
+  dn="$(domainname 2>/dev/null | tr -d '[:space:]')"
+  if [[ -n "$dn" && "$dn" != "(none)" && "$dn" != "none" ]]; then
+    manual_notes+=("domainname:${dn}")
   fi
 fi
 
 # --------------------------------------------------
 # 5) 최종 판정
 # --------------------------------------------------
-if (( ${#nis_active[@]} > 0 )); then
-  # NIS 서비스 활성화 → 무조건 취약
+# NIS가 조금이라도 활성/사용이면 '취약'
+if (( ${#nis_hits[@]} > 0 )); then
   status="취약"
-  detail=$(IFS=', '; echo "${nis_active[*]}")
-  current_state="NIS 서비스 활성: ${detail}"
-  
-  # NIS+ 도 같이 실행 중이면 경고 추가
-  if (( ${#nisplus_active[@]} > 0 )); then
-    nisplus_detail=$(IFS=', '; echo "${nisplus_active[*]}")
-    current_state="${current_state}; NIS+도 실행중: ${nisplus_detail} (NIS 완전 제거 필요)"
+  detail="$(IFS=', '; echo "${nis_hits[*]}")"
+  current_state="NIS 서비스 활성/사용 정황: ${detail}"
+
+  if (( ${#nisplus_hits[@]} > 0 )); then
+    detail2="$(IFS=', '; echo "${nisplus_hits[*]}")"
+    current_state="${current_state}; NIS+도 감지: ${detail2}"
   fi
-  
-elif (( ${#nisplus_active[@]} > 0 )); then
-  # NIS 없고 NIS+만 사용 → 양호 (불가피한 경우)
+
+# NIS는 없고 NIS+만 있으면 '양호'
+elif (( ${#nisplus_hits[@]} > 0 )); then
   status="양호"
-  detail=$(IFS=', '; echo "${nisplus_active[*]}")
-  current_state="NIS 비활성 + NIS+ 사용: ${detail}"
-  
+  detail2="$(IFS=', '; echo "${nisplus_hits[*]}")"
+  current_state="NIS 비활성 + NIS+ 사용: ${detail2}"
+
+# 둘 다 없으면 '양호' (단, 도구가 너무 없으면 수동 확인 필요)
 else
-  # NIS/NIS+ 모두 비활성 → 양호
-  status="양호"
-  current_state="NIS/NIS+ 서비스 미사용"
+  if (( ${#manual_notes[@]} > 0 )) && ! has_cmd systemctl && ! has_cmd ps; then
+    status="수동 확인 필요"
+    current_state="NIS/NIS+ 실행 여부를 충분히 확인할 도구 부족: $(IFS=', '; echo "${manual_notes[*]}")"
+  else
+    status="양호"
+    if (( ${#manual_notes[@]} > 0 )); then
+      current_state="NIS/NIS+ 서비스 미사용(참고: $(IFS=', '; echo "${manual_notes[*]}"))"
+    else
+      current_state="NIS/NIS+ 서비스 미사용"
+    fi
+  fi
 fi
 
 printf "%s\n%s\n" "$status" "$current_state"

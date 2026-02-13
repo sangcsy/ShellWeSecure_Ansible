@@ -1,10 +1,8 @@
 #!/bin/bash
-
 ################################################################################
-# U-65: NTP 및 시각 동기화 설정
-# 점검 내용: NTP 및 시각 동기화 설정 여부 점검
+# U-65 (Ubuntu 24 전용): NTP 및 시각 동기화 설정
 # 판단 기준(가이드 취지 반영):
-#   양호: 서비스 활성 + 동기화 상태가 실제로 확인됨(chronyc sources / ntpq -pn)
+#   양호: 서비스 활성 + 동기화 상태가 실제로 확인됨(chronyc sources / ntpq -pn / timedatectl show)
 #   취약: 서비스 미설치/비활성 OR 서버 설정 없음 OR 동기화 실패
 #   수동 확인 필요: 서비스/설정은 있으나 막 재시작 등으로 동기화 상태가 '미결정(^?)' 또는 애매
 #   점검 불가: 상태 확인 명령 부재 등으로 판단 불가
@@ -16,9 +14,6 @@ current_state=""
 g_result_status=""
 g_result_msg=""
 g_poll_msg=""
-
-TMP_FILE="/tmp/ntp_check_$$_temp.txt"
-trap 'rm -f "$TMP_FILE"' EXIT
 
 strip_comments_and_blanks() {
   sed -e 's/[[:space:]]*#.*$//' -e '/^[[:space:]]*$/d'
@@ -36,24 +31,37 @@ poll_hint_from_config() {
   fi
 }
 
+# -----------------------------
+# Ubuntu24: chrony 유닛이 chrony.service 인 경우가 흔함 → 둘 다 탐지
+# -----------------------------
 detect_ntp_service() {
-  if systemctl list-unit-files 2>/dev/null | grep -q "chronyd.service"; then
-    systemctl is-active --quiet chronyd 2>/dev/null && echo "chronyd:active" || echo "chronyd:inactive"
+  command -v systemctl >/dev/null 2>&1 || { echo "none:none"; return 0; }
+
+  # chrony/chronyd (Ubuntu: chrony.service, RHEL계열: chronyd.service)
+  if systemctl list-unit-files 2>/dev/null | awk '{print $1}' | grep -qx "chronyd.service"; then
+    systemctl is-active --quiet chronyd.service 2>/dev/null && echo "chronyd:active" || echo "chronyd:inactive"
+    return 0
+  fi
+  if systemctl list-unit-files 2>/dev/null | awk '{print $1}' | grep -qx "chrony.service"; then
+    systemctl is-active --quiet chrony.service 2>/dev/null && echo "chrony:active" || echo "chrony:inactive"
     return 0
   fi
 
-  if systemctl list-unit-files 2>/dev/null | grep -q "ntpd.service"; then
-    systemctl is-active --quiet ntpd 2>/dev/null && echo "ntpd:active" || echo "ntpd:inactive"
+  # ntpd
+  if systemctl list-unit-files 2>/dev/null | awk '{print $1}' | grep -qx "ntpd.service"; then
+    systemctl is-active --quiet ntpd.service 2>/dev/null && echo "ntpd:active" || echo "ntpd:inactive"
     return 0
   fi
 
-  if systemctl list-unit-files 2>/dev/null | grep -q "systemd-timesyncd.service"; then
-    systemctl is-active --quiet systemd-timesyncd 2>/dev/null && echo "systemd-timesyncd:active" || echo "systemd-timesyncd:inactive"
+  # systemd-timesyncd (Ubuntu 기본)
+  if systemctl list-unit-files 2>/dev/null | awk '{print $1}' | grep -qx "systemd-timesyncd.service"; then
+    systemctl is-active --quiet systemd-timesyncd.service 2>/dev/null && echo "systemd-timesyncd:active" || echo "systemd-timesyncd:inactive"
     return 0
   fi
 
+  # 보조: 프로세스 기반(유닛 탐지 실패 대비)
   if pgrep -x chronyd >/dev/null 2>&1; then
-    echo "chronyd:active"; return 0
+    echo "chrony:active"; return 0
   elif pgrep -x ntpd >/dev/null 2>&1; then
     echo "ntpd:active"; return 0
   elif pgrep -x systemd-timesyncd >/dev/null 2>&1; then
@@ -70,7 +78,7 @@ check_chrony_config() {
 
   if [[ ! -f "$config_file" ]]; then
     g_result_status="CONFIG_NOT_FOUND"
-    g_result_msg="chronyd 설정 파일 없음"
+    g_result_msg="chrony 설정 파일 없음"
     return 1
   fi
 
@@ -91,7 +99,6 @@ check_chrony_config() {
     local src
     src="$(chronyc sources 2>/dev/null)"
 
-    # ^* : 현재 동기화, ^+ : 후보, ^? : 미결정(재시작 직후 등)
     local star_cnt plus_cnt ques_cnt
     star_cnt="$(echo "$src" | awk '$1 ~ /^\^\*/ {c++} END{print c+0}')"
     plus_cnt="$(echo "$src" | awk '$1 ~ /^\^\+/ {c++} END{print c+0}')"
@@ -107,7 +114,6 @@ check_chrony_config() {
     fi
 
     if [[ "$ques_cnt" -gt 0 ]]; then
-      # 재시작 직후 흔함 → 취약 단정 X
       g_result_status="PENDING"
       g_result_msg="동기화 대상 미결정(^?) 상태(서비스 재시작 직후 가능). 설정 ${ntp_servers}개: ${server_list}"
       return 0
@@ -153,8 +159,6 @@ check_ntpd_config() {
   if command -v ntpq >/dev/null 2>&1; then
     local peer_status
     peer_status="$(ntpq -pn 2>/dev/null)"
-
-    # 일부 구형 출력에서 기호가 IP/호스트와 붙을 수 있으니 "라인 전체"에서 ^\* 또는 ^\+를 찾는다.
     if echo "$peer_status" | grep -Eq '^[[:space:]]*[\*\+]'; then
       g_result_status="SYNCED"
       g_result_msg="NTP 동기화 확인됨(ntpq -pn에서 */+ 감지, 설정 ${ntp_servers}개: ${server_list})"
@@ -171,6 +175,11 @@ check_ntpd_config() {
   fi
 }
 
+# -----------------------------
+# Ubuntu24: timedatectl status 출력 문자열 고정 매칭 제거
+# 1) timedatectl show -p NTPSynchronized --value (권장/로케일 영향 최소)
+# 2) fallback: status 텍스트에서 yes/true 및 한국어/로케일 변형 느슨 매칭
+# -----------------------------
 check_timesyncd_config() {
   if ! command -v timedatectl >/dev/null 2>&1; then
     g_result_status="CONFIG_OK"
@@ -178,19 +187,34 @@ check_timesyncd_config() {
     return 0
   fi
 
-  local timesync_status
-  timesync_status="$(timedatectl status 2>/dev/null)"
+  local v
+  v="$(timedatectl show -p NTPSynchronized --value 2>/dev/null | tr '[:upper:]' '[:lower:]' | xargs)"
+  if [[ -n "$v" ]]; then
+    if [[ "$v" == "yes" || "$v" == "true" || "$v" == "1" ]]; then
+      g_result_status="SYNCED"
+      g_result_msg="시각 동기화 확인됨(NTPSynchronized=${v})"
+      g_poll_msg="주기옵션(minpoll/maxpoll) 확인 불가(timesyncd는 별도 메커니즘)"
+      return 0
+    else
+      g_result_status="NOT_SYNCED"
+      g_result_msg="시각 동기화 미확인(NTPSynchronized=${v})"
+      return 1
+    fi
+  fi
 
-  if echo "$timesync_status" | grep -q "System clock synchronized: yes"; then
+  # fallback
+  local s
+  s="$(timedatectl status 2>/dev/null | tr '[:upper:]' '[:lower:]')"
+  if echo "$s" | grep -Eq 'system clock synchronized:[[:space:]]*(yes|true|1)'; then
     g_result_status="SYNCED"
-    g_result_msg="시각 동기화 확인됨(System clock synchronized: yes)"
+    g_result_msg="시각 동기화 확인됨(timedatectl status 기반)"
     g_poll_msg="주기옵션(minpoll/maxpoll) 확인 불가(timesyncd는 별도 메커니즘)"
     return 0
-  else
-    g_result_status="NOT_SYNCED"
-    g_result_msg="시각 동기화 미확인(System clock synchronized != yes)"
-    return 1
   fi
+
+  g_result_status="NOT_SYNCED"
+  g_result_msg="시각 동기화 미확인(timedatectl show/status에서 동기화=예 확인 실패)"
+  return 1
 }
 
 # ----------------------------- 메인 -----------------------------
@@ -199,34 +223,34 @@ service_type="$(echo "$ntp_detection" | cut -d: -f1)"
 service_state="$(echo "$ntp_detection" | cut -d: -f2)"
 
 case "$service_type" in
-  chronyd)
+  chronyd|chrony)
     if [[ "$service_state" = "active" ]]; then
       check_chrony_config
       case "$g_result_status" in
         SYNCED)
           status="양호"
-          current_state="chronyd 서비스 실행 중, ${g_result_msg} / ${g_poll_msg}"
+          current_state="chrony 서비스 실행 중, ${g_result_msg} / ${g_poll_msg}"
           ;;
         PENDING)
           status="수동 확인 필요"
-          current_state="chronyd 서비스 실행 중, ${g_result_msg} (서비스 시작 후 1~2분 뒤 재점검 권고) / ${g_poll_msg}"
+          current_state="chrony 서비스 실행 중, ${g_result_msg} (서비스 시작 후 1~2분 뒤 재점검 권고) / ${g_poll_msg}"
           ;;
         CONFIG_OK)
           status="점검 불가"
-          current_state="chronyd 서비스 실행 중, ${g_result_msg} / ${g_poll_msg}"
+          current_state="chrony 서비스 실행 중, ${g_result_msg} / ${g_poll_msg}"
           ;;
         NOT_SYNCED|NO_SERVER)
           status="취약"
-          current_state="chronyd 실행 중이나 ${g_result_msg} / ${g_poll_msg}"
+          current_state="chrony 실행 중이나 ${g_result_msg} / ${g_poll_msg}"
           ;;
         CONFIG_NOT_FOUND)
           status="점검 불가"
-          current_state="chronyd 실행 중이나 ${g_result_msg}"
+          current_state="chrony 실행 중이나 ${g_result_msg}"
           ;;
       esac
     else
       status="취약"
-      current_state="chronyd 설치되어 있으나 비활성화 상태"
+      current_state="chrony 설치되어 있으나 비활성화 상태"
     fi
     ;;
 
@@ -282,7 +306,7 @@ case "$service_type" in
 
   none)
     status="취약"
-    current_state="NTP 서비스가 설치 또는 실행되지 않음 (chronyd, ntpd, systemd-timesyncd 모두 없음)"
+    current_state="NTP 서비스가 설치 또는 실행되지 않음 (chrony/ntpd/systemd-timesyncd 모두 없음)"
     ;;
 esac
 
