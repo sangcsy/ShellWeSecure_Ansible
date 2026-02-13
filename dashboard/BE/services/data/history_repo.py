@@ -304,8 +304,16 @@ class HistoryRepository:
         normalized_status = (item_status or "").strip() or "조치실패"
 
         # 업데이트할 데이터 준비
-        new_state_msg = detail_info.get("CURRENT_STATE", "상세 정보 없음")
-        timestamp = item_result.get("TIMESTAMP", "")
+        new_state_msg = (
+            detail_info.get("CURRENT_STATE")
+            or item_result.get("CURRENT_STATE")
+            or "상세 정보 없음"
+        )
+        timestamp = (
+            item_result.get("TIMESTAMP")
+            or detail_info.get("TIMESTAMP")
+            or ""
+        )
 
         if target_idx != -1:
             # A. 이미 목록에 있으면 -> 해당 인덱스의 값을 갱신 (PENDING -> SUCCESS/FAIL)
@@ -314,7 +322,7 @@ class HistoryRepository:
             results[target_idx]["TIMESTAMP"] = timestamp         # 시간 기록
             
             # Ansible이 보낸 통짜 데이터(item_result)를 덮어쓰지 말고, 필요한 필드만 업데이트해야 깔끔함
-            print(f"✅ [Repo] Updated existing item {code} to {item_status}")
+            print(f"✅ [Repo] Updated existing item {code} to {normalized_status}")
         else:
             # B. 목록에 없으면 -> 새로 추가 (혹시 모를 예외 상황)
             new_item = {
@@ -331,7 +339,7 @@ class HistoryRepository:
         data["results"] = results
 
         # 4. 전체 완료 여부에 따라 상세 파일 status 갱신
-        DONE_STATUSES = {"조치완료", "조치불필요", "조치실패", "롤백완료", "SUCCESS", "FAIL", "FAILED"}
+        DONE_STATUSES = {"조치완료", "조치불필요", "조치실패", "롤백완료", "DRY-RUN", "SUCCESS", "FAIL", "FAILED"}
         if results and all((r.get("ACTION_STATUS") or "").strip() in DONE_STATUSES for r in results):
             data["status"] = "SUCCESS"
         else:

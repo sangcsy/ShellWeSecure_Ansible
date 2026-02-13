@@ -32,7 +32,7 @@ class ActionRepository:
             # 데이터 파싱
             results = data.get("results", [])
             target_count = data.get("target_count", 0) # 시작 시 설정된 전체 조치 개수
-            done_statuses = {"조치완료", "조치불필요", "조치실패", "롤백완료", "SUCCESS", "FAIL", "FAILED"}
+            done_statuses = {"조치완료", "조치불필요", "조치실패", "롤백완료", "DRY-RUN", "SUCCESS", "FAIL", "FAILED"}
             completed_items = [
                 r for r in results 
                 if (r.get("ACTION_STATUS") or "").strip() in done_statuses

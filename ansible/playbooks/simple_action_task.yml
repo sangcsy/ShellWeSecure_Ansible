@@ -27,7 +27,7 @@
     # 2. 스크립트 실행
     - name: "{{ code }} - 조치 실행"
       script:
-        cmd: "{{ local_action_dir }}/{{ code }}.sh"
+        cmd: "{{ local_action_dir }}/{{ code }}.sh {{ action_mode }} {{ action_backup_dir }}"
       become: yes
       register: action_output
       failed_when: false 
@@ -36,17 +36,16 @@
     - name: "{{ code }} - 결과 데이터 파싱"
       set_fact:
         current_ts: "{{ lookup('pipe', 'date \"+%Y-%m-%d %H:%M:%S\"') }}"
-        final_status_raw: "{{ action_output.stdout_lines[0] | default('') | trim }}"
-        final_msg: "{{ action_output.stdout_lines[1] | default('') | trim }}"
+        parsed_lines: "{{ action_output.stdout_lines | default([]) | map('trim') | reject('equalto', '') | list }}"
+
+    - name: "{{ code }} - 파싱 결과 추출"
+      set_fact:
+        final_status_raw: "{{ (parsed_lines[(parsed_lines | length) - 2] if (parsed_lines | length) >= 2 else (parsed_lines[0] if (parsed_lines | length) == 1 else '')) | trim }}"
+        final_msg: "{{ (parsed_lines[(parsed_lines | length) - 1] if (parsed_lines | length) >= 1 else '') | trim }}"
 
     - name: "{{ code }} - 결과 상태 정규화"
       set_fact:
-        final_status: >-
-          {% if final_status_raw in ['조치완료', '조치불필요', '조치실패', '롤백완료'] %}
-          {{ final_status_raw }}
-          {% else %}
-          조치실패
-          {% endif %}
+        final_status: "{{ final_status_raw if final_status_raw in ['조치완료', '조치불필요', '조치실패', '롤백완료', 'DRY-RUN'] else '조치실패' }}"
         final_msg: "{{ final_msg if final_msg | length > 0 else '상세 정보 없음' }}"
 
   rescue:

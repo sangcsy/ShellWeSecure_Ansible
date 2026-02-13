@@ -496,7 +496,7 @@ export function SecurityDashboard() {
   };
   const isActionSuccess = (status: string) => {
     const s = (status || "").trim();
-    return s === "조치완료" || s === "SUCCESS" || s === "완료";
+    return s === "조치완료" || s === "조치불필요" || s === "DRY-RUN" || s === "SUCCESS" || s === "완료";
   };
 
   const ACTIONABLE_CODES = [

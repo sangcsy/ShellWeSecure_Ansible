@@ -9,6 +9,9 @@
     action_list: "{{ target_codes.split(',') if target_codes is defined else all_action_checks }}"
     local_script_dir: "{{ playbook_dir }}/../../scripts/{{ os_type | default('Unknown') }}{{ os_version | default('') }}"
     local_action_dir: "{{ local_script_dir }}/actions"
+    action_mode: "{{ mode | default('apply') }}"
+    action_backup_root: "{{ backup_root | default('/tmp/autoever_action_backup') }}"
+    action_backup_dir: "{{ action_backup_root }}/{{ history_id | default('adhoc') }}"
     
     # 상태 관리용
     action_results: []
@@ -47,6 +50,15 @@
 
         - name: 3. 시스템 정보 수집
           setup:
+
+        - name: 3-1. 조치 백업 디렉토리 생성 (apply 모드)
+          file:
+            path: "{{ action_backup_dir }}"
+            state: directory
+            owner: root
+            mode: "0700"
+          become: yes
+          when: action_mode == 'apply'
 
         - name: 4. 보안 자동조치 실행 (항목별 실시간 보고)
           include_tasks: simple_action_task.yml

@@ -135,6 +135,8 @@ class AnsibleTaskResult(BaseModel):
     check_code: str    = Field(..., alias="CHECK_CODE")
     status: str        = Field(..., alias="STATUS")        # "조치완료", "실패" 등
     current_state: str = Field("", alias="CURRENT_STATE")  # "설정 변경됨: yes"
+    timestamp: str     = Field("", alias="TIMESTAMP")
+    results: List[Any] = Field(default_factory=list, alias="RESULTS")
     
     class Config:
         populate_by_name = True
