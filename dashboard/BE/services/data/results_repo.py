@@ -1,5 +1,6 @@
+from collections import defaultdict
 import json
-from typing import List, Optional
+from typing import Dict, List, Optional
 from pathlib import Path
 import sys
 
@@ -9,12 +10,12 @@ if str(BE_DIR) not in sys.path:
     sys.path.append(str(BE_DIR))
 
 from core.config import settings
-from models.schemas import Vulnerability, Severity, VulnStatus
-from meta_repo import MetadataLoader
+from models.schemas import CategoryStat, HistoryStatistics, Vulnerability, Severity, VulnStatus
+from services.data.meta_repo import MetadataLoader
 
 class ResultRepository:
     def __init__(self):
-        self.base_path = settings.RESULTS_PATH
+        self.base_path = settings.SCAN_RESULTS_PATH
         self.metadata_loader = MetadataLoader() # [NEW] 싱글톤 인스턴스
 
     def _get_file_path(self, history_id: str) -> Path:
@@ -107,6 +108,85 @@ class ResultRepository:
         for vuln in all_results:
             if vuln.code == code:
                 return vuln
+
+    def get_stats(self, history_id: str) -> HistoryStatistics:
+        """
+        [변경] Dict 대신 Pydantic 모델(HistoryStatistics) 반환
+        """
+        # 1. 전체 상세 데이터 가져오기 (이미 매핑된 Vulnerability 객체 리스트)
+        items: List[Vulnerability] = self.get_all(history_id)
+
+        # 2. 통계 계산 (Pythonic way)
+        total_count = len(items)
+        
+        # Generator Expression을 사용하여 메모리 효율적으로 계산
+        # '취약(VULNERABLE)'이면서 중요도가 '상(HIGH)'인 경우
+        critical_count = sum(
+            1 for item in items 
+            if item.status == VulnStatus.VULNERABLE and item.severity == Severity.HIGH
+        )
+        
+        # 전체 '취약(VULNERABLE)' 개수 (긴급 포함)
+        vulnerable_count = sum(
+            1 for item in items 
+            if item.status == VulnStatus.VULNERABLE
+        )
+        
+        # '양호(SAFE)' 개수
+        good_count = sum(
+            1 for item in items 
+            if item.status == VulnStatus.SAFE
+        )
+
+        # 3. Pydantic 모델 생성 및 반환
+        return HistoryStatistics(
+            historyId=history_id,  # Schema의 필드명과 일치시킴
+            total=total_count,
+            critical=critical_count,
+            vulnerable=vulnerable_count,
+            good=good_count
+        )
+
+    def get_category(self, history_id: str) -> List[CategoryStat]:
+        """
+        [NEW] 특정 이력의 카테고리별 통계 리스트 반환
+        """
+        # 1. 전체 상세 데이터 가져오기
+        items = self.get_all(history_id)
+
+        # 2. 집계용 딕셔너리 초기화
+        # 구조: { "계정 관리": {"total": 0, "vuln": 0, "good": 0}, ... }
+        stats_map = defaultdict(lambda: {"total": 0, "vuln": 0, "good": 0})
+
+        for item in items:
+            # 카테고리 이름 (없으면 '기타')
+            cat_name = item.category if item.category else "기타"
+            
+            # Total 증가
+            stats_map[cat_name]["total"] += 1
+
+            # 상태별 카운트
+            if item.status == VulnStatus.VULNERABLE:
+                stats_map[cat_name]["vuln"] += 1
+            
+            elif item.status == VulnStatus.SAFE:
+                stats_map[cat_name]["good"] += 1
+
+        # 3. List[CategoryStat]으로 변환
+        result_list = []
+        for name, counts in stats_map.items():
+            stat = CategoryStat(
+                category=name,
+                total=counts["total"],
+                vulnerable=counts["vuln"],
+                good=counts["good"]
+            )
+            result_list.append(stat)
+
+        # (선택) 카테고리 이름 순 정렬 (가나다순)
+        result_list.sort(key=lambda x: x.category)
+
+        return result_list
 
 if __name__ == "__main__":
     repo = ResultRepository()
