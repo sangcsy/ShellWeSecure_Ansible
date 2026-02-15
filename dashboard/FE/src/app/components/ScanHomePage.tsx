@@ -48,6 +48,7 @@ type ScanHomePageProps = {
   onOpenHistory?: (historyId: string) => void;
   onScanServer?: (serverId: string) => Promise<void> | void;
   onScanAll?: () => Promise<void> | void;
+  onLogout?: () => void;
 
   servers?: Server[];
   histories?: ScanHistoryItem[];
@@ -301,6 +302,7 @@ useEffect(() => {
           <AppHeader
             isDarkMode={isDarkMode}
             onToggleDarkMode={toggleMode}
+            onLogout={props.onLogout}
           />
 
         </div>

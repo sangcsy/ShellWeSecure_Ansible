@@ -7,12 +7,14 @@ interface AppHeaderProps {
   isDarkMode: boolean;
   onToggleDarkMode: () => void;
   scanStatus?: string;
+  onLogout?: () => void;
 }
 
 export function AppHeader({
   isDarkMode,
   onToggleDarkMode,
   scanStatus,
+  onLogout,
 }: AppHeaderProps) {
 
   const [currentTime, setCurrentTime] = useState(new Date());
@@ -56,6 +58,15 @@ export function AppHeader({
       </Link>
 
       <div className="flex flex-wrap items-center gap-2 sm:gap-3 text-xs">
+        {onLogout && (
+          <button
+            type="button"
+            onClick={onLogout}
+            className={`px-2 py-1 rounded border transition-colors border-orange-900/50 bg-orange-500/10 text-orange-500 hover:bg-orange-500/20`}
+          >
+            로그아웃
+          </button>
+        )}
         <button
           type="button"
           onClick={onToggleDarkMode}

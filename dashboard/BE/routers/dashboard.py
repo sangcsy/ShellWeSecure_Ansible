@@ -1,12 +1,14 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from typing import List
 
+from core.auth import get_current_user
 from models.schemas import Vulnerability, HistoryStatistics, CategoryStat
 from services.data.results_repo import ResultRepository
 
 router = APIRouter(
     prefix="/api/v1",
-    tags=["dashboard"]
+    tags=["dashboard"],
+    dependencies=[Depends(get_current_user)],
 )
 
 result_repo = ResultRepository()

@@ -1,8 +1,9 @@
 from typing import List, Optional
 
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from core.auth import get_current_user
 from models.schemas import AnsibleResultPayload, ActionRequest, AnsibleScriptPayload, AnsibleTaskResult, JobType, ActionStatusResponse
 from services.ansible.runner import (
     run_scan,
@@ -14,7 +15,8 @@ from services.data.action_repo import ActionRepository
 
 router = APIRouter(
     prefix="/api/v1",
-    tags=["diagnostics"]
+    tags=["diagnostics"],
+    dependencies=[Depends(get_current_user)],
 )
 
 history_repo = HistoryRepository()
