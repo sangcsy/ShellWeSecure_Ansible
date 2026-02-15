@@ -3,3 +3,17 @@ tools/.env
 
 # 결과 파일 제외
 docs/results/*.json
+
+# Dashboard
+## FE 
+dashboard/FE/node_modules/*
+
+## BE
+__pycache__/
+*.py[cod]
+*$py.class
+
+docs/scan/results/*.json
+docs/scan/history_index.json
+docs/action/history_index.json
+docs/action/results/*.json
