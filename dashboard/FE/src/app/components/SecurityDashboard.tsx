@@ -1980,9 +1980,9 @@ export function SecurityDashboard() {
         <div className={`border ${borderColor} ${cardBg} p-2 text-xs ${textSecondary} shrink-0`}>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <span className={textSecondary}>스캐너@로컬호스트</span>
-              <span className={`${dividerTone} mx-2`}>~</span>
-              <span>자동화된 보안 스캔 보고서</span>
+              <span className={textSecondary}>scanner@localhost</span>
+              <span className={`${dividerTone} mx-2`}>|</span>
+              <span>자동화 보안 스캔 보고서</span>
             </div>
             <div className="flex items-center gap-3">
               <span>v2.4.1</span>

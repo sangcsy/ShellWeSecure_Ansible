@@ -678,11 +678,11 @@ useEffect(() => {
               {/* Footer */}
               <div className={`border-t ${borderColor} p-2 text-xs ${textSecondary} shrink-0`}>
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <span className={textSecondary}>스캐너@로컬호스트</span>
-                    <span className={`${dividerTone} mx-2`}>~</span>
-                    <span>진단 이력 조회 / 실행</span>
-                  </div>
+	                  <div>
+	                    <span className={textSecondary}>scanner@localhost</span>
+	                    <span className={`${dividerTone} mx-2`}>|</span>
+	                    <span>진단 이력 조회 / 실행</span>
+	                  </div>
                   <div className="flex items-center gap-3">
                     <span>v2.4.1</span>
                     <span className={dividerTone}>|</span>
