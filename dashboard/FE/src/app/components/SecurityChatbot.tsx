@@ -15,14 +15,28 @@ interface SecurityChatbotProps {
   vulnerabilities: any[];
 }
 
+const CHATBOT_STORAGE_KEY = "security_chatbot_messages_v1";
+const CHATBOT_APIKEY_STORAGE_KEY = "security_chatbot_apikey_v1";
+
+const DEFAULT_ASSISTANT_MESSAGE: Message = {
+  role: "assistant",
+  content: "안녕하세요! 보안 취약점에 대해 궁금한 점이 있으신가요? 취약점 분석, 해결 방법, 보안 권장사항 등에 대해 질문해주세요.",
+  timestamp: new Date(),
+};
+
+const prettifyAssistantResponse = (raw: string) => {
+  let text = raw.replace(/\r\n/g, "\n");
+  text = text.replace(/^#{1,6}\s*/gm, "");
+  text = text.replace(/\*\*(.*?)\*\*/g, "$1");
+  text = text.replace(/`([^`]+)`/g, "$1");
+  text = text.replace(/^\s*[-*]\s+/gm, "• ");
+  text = text.replace(/^\s*```[a-zA-Z]*\s*$/gm, "");
+  text = text.replace(/\n{3,}/g, "\n\n");
+  return text.trim();
+};
+
 export function SecurityChatbot({ isDarkMode, vulnerabilities }: SecurityChatbotProps) {
-  const [messages, setMessages] = useState<Message[]>([
-    {
-      role: "assistant",
-      content: "안녕하세요! 보안 취약점에 대해 궁금한 점이 있으신가요? 취약점 분석, 해결 방법, 보안 권장사항 등에 대해 질문해주세요.",
-      timestamp: new Date()
-    }
-  ]);
+  const [messages, setMessages] = useState<Message[]>([DEFAULT_ASSISTANT_MESSAGE]);
   const [input, setInput] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [apiKey, setApiKey] = useState("");
@@ -36,6 +50,51 @@ export function SecurityChatbot({ isDarkMode, vulnerabilities }: SecurityChatbot
   useEffect(() => {
     scrollToBottom();
   }, [messages]);
+
+  useEffect(() => {
+    try {
+      const savedApiKey = localStorage.getItem(CHATBOT_APIKEY_STORAGE_KEY) ?? "";
+      const savedMessagesRaw = localStorage.getItem(CHATBOT_STORAGE_KEY);
+      if (savedApiKey.trim()) {
+        setApiKey(savedApiKey);
+        setShowApiKeyInput(false);
+      }
+      if (savedMessagesRaw) {
+        const parsed = JSON.parse(savedMessagesRaw) as Array<{ role: "user" | "assistant"; content: string; timestamp: string }>;
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setMessages(
+            parsed.map((m) => ({
+              role: m.role,
+              content: m.content,
+              timestamp: new Date(m.timestamp),
+            }))
+          );
+        }
+      }
+    } catch {
+      setMessages([DEFAULT_ASSISTANT_MESSAGE]);
+    }
+  }, []);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(CHATBOT_STORAGE_KEY, JSON.stringify(messages));
+    } catch {
+      // ignore storage write failures
+    }
+  }, [messages]);
+
+  useEffect(() => {
+    try {
+      if (apiKey.trim()) {
+        localStorage.setItem(CHATBOT_APIKEY_STORAGE_KEY, apiKey);
+      } else {
+        localStorage.removeItem(CHATBOT_APIKEY_STORAGE_KEY);
+      }
+    } catch {
+      // ignore storage write failures
+    }
+  }, [apiKey]);
 
   const theme = getDashboardTheme(isDarkMode);
   const { cardBg, borderColor, textPrimary, textSecondary, hoverBg } = theme;
@@ -80,6 +139,7 @@ ${vulnerabilities.map(v => `
 `).join('\n')}
 
 이 데이터를 참고하여 사용자의 질문에 답변해주세요. 답변은 한국어로 작성하고, 구체적이고 실용적인 조언을 제공해주세요.
+응답 형식은 읽기 쉬운 일반 텍스트로 작성하고, 과도한 마크다운 기호(#, **, \`\`\` 등)는 사용하지 마세요.
 `;
 
       const prompt = context + "\n\n사용자 질문: " + input;
@@ -89,7 +149,7 @@ ${vulnerabilities.map(v => `
 
       const assistantMessage: Message = {
         role: "assistant",
-        content: text,
+        content: prettifyAssistantResponse(text),
         timestamp: new Date()
       };
 
@@ -143,7 +203,7 @@ ${vulnerabilities.map(v => `
               placeholder="Gemini API 키 입력..."
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
-              className={`font-mono text-xs ${cardBg} border ${borderColor}`}
+              className={`font-mono text-xs ${cardBg} ${textPrimary} border ${borderColor}`}
               onKeyPress={(e) => {
                 if (e.key === "Enter" && apiKey.trim()) {
                   setShowApiKeyInput(false);
@@ -178,11 +238,13 @@ ${vulnerabilities.map(v => `
           onClick={() => {
             setApiKey("");
             setShowApiKeyInput(true);
-            setMessages([{
-              role: "assistant",
-              content: "안녕하세요! 보안 취약점에 대해 궁금한 점이 있으신가요? 취약점 분석, 해결 방법, 보안 권장사항 등에 대해 질문해주세요.",
-              timestamp: new Date()
-            }]);
+            setMessages([DEFAULT_ASSISTANT_MESSAGE]);
+            try {
+              localStorage.removeItem(CHATBOT_APIKEY_STORAGE_KEY);
+              localStorage.removeItem(CHATBOT_STORAGE_KEY);
+            } catch {
+              // ignore storage write failures
+            }
           }}
           className={`text-[10px] ${textSecondary} hover:text-orange-500`}
         >
@@ -241,7 +303,7 @@ ${vulnerabilities.map(v => `
             onChange={(e) => setInput(e.target.value)}
             onKeyPress={handleKeyPress}
             disabled={isLoading}
-            className={`flex-1 text-xs font-mono ${cardBg} border ${borderColor}`}
+            className={`flex-1 text-xs font-mono ${cardBg} ${textPrimary} border ${borderColor}`}
           />
           <button
             onClick={sendMessage}
