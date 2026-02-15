@@ -2,7 +2,7 @@ import { useNavigate } from "react-router-dom";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ScanHomePage } from "./ScanHomePage";
-import { apiJson } from "./lib/api-client";
+import { apiJson, clearAuthToken } from "./lib/api-client";
 
 type ScanStatus = "완료" | "진행중" | "실패";
 
@@ -43,6 +43,10 @@ const SERVERS: Server[] = [
 export default function ScanHomeContainer() {
   const [histories, setHistories] = useState<ScanHistoryItem[]>([]);
   const navigate = useNavigate();
+  const onLogout = useCallback(() => {
+    clearAuthToken();
+    navigate("/login", { replace: true });
+  }, [navigate]);
   const onOpenHistory = useCallback((historyId: string) => {
     navigate(`/dashboard/report/${encodeURIComponent(historyId)}`);
   }, [navigate]);
@@ -143,6 +147,7 @@ export default function ScanHomeContainer() {
       histories={histories}
       historyLoading={historyLoading}
       historyError={historyError}
+      onLogout={onLogout}
       onScanServer={onScanServer}
       onScanAll={onScanAll}
       onOpenHistory={onOpenHistory}

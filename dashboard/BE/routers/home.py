@@ -1,12 +1,14 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from typing import List
 
+from core.auth import get_current_user
 from models.schemas import DashboardGlobalStats, HistoryItem, JobType
 from services.data.history_repo import HistoryRepository
 
 router = APIRouter(
     prefix="/api/v1",
-    tags=["home"]
+    tags=["home"],
+    dependencies=[Depends(get_current_user)],
 )
 
 history_repo = HistoryRepository()

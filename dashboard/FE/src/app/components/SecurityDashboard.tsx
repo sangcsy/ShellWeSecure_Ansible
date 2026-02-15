@@ -37,7 +37,7 @@ import { RemediationModal, type RemediationState } from "./RemediationModal";
 import { getDashboardTheme } from "./ui/dashboard-theme";
 import { useThemeMode } from "./ui/theme-mode";
 import { useDashboardData } from "./hooks/use-dashboard-data";
-import { apiJson } from "./lib/api-client";
+import { apiJson, clearAuthToken } from "./lib/api-client";
 import ExcelJS from "exceljs";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "./ui/sheet";
 
@@ -478,6 +478,10 @@ export function SecurityDashboard() {
   ];
   const ACTIONABLE_SET = new Set(ACTIONABLE_CODES);
   const actionOrder = new Map(ACTIONABLE_CODES.map((c, i) => [c, i]));
+  const handleLogout = () => {
+    clearAuthToken();
+    navigate("/login", { replace: true });
+  };
 
   const remediationItems = sourceVulnerabilities
     .filter((v) => ACTIONABLE_SET.has(normalizeCode(v.code)))
@@ -1672,6 +1676,7 @@ export function SecurityDashboard() {
           <AppHeader
             isDarkMode={isDarkMode}
             onToggleDarkMode={toggleMode}
+            onLogout={handleLogout}
           />
         </div>
 

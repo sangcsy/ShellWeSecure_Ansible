@@ -53,3 +53,27 @@ AutoEver_Automated_Diagnostics/
 	[코드] 작업 내용				: [U-01] root 원격 접속 제한 로직 추가
 								: [Common] JSON 출력 포맷 버그 수정
 ```
+
+# 인증 설정(MVP, DB 없음)
+백엔드 로그인 기능은 `tools/.env`의 인증 환경변수를 사용합니다.
+
+1. 템플릿 복사 후 값 입력
+```bash
+cp tools/.env.shared.example tools/.env
+```
+
+2. 아래 값 설정
+- `AUTH_SECRET_KEY`
+- `AUTH_ADMIN_USERNAME`
+- `AUTH_ADMIN_PASSWORD_HASH` (bcrypt 해시)
+
+3. bcrypt 해시 생성 예시
+```bash
+python3 -c "import bcrypt,getpass; p=getpass.getpass('Password: '); print(bcrypt.hashpw(p.encode(), bcrypt.gensalt()).decode())"
+```
+
+4. 백엔드 실행
+```bash
+cd dashboard/BE
+uvicorn main:app --reload
+```
