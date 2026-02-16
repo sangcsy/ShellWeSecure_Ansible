@@ -52,6 +52,16 @@ if command -v authselect >/dev/null 2>&1; then
   fi
 fi
 
+pam_faillock_active=0
+pam_faillock_source=""
+for f in "${PAM_FILES[@]}"; do
+  if [[ -f "$f" ]] && grep -v '^[[:space:]]*#' "$f" | grep -q 'pam_faillock\.so'; then
+    pam_faillock_active=1
+    pam_faillock_source="$f"
+    break
+  fi
+done
+
 # 1) faillock.conf 우선 점검
 if [[ -f "$FAILLOCK_CONF" ]]; then
   deny="$(get_conf_value "$FAILLOCK_CONF" "deny")"
@@ -72,7 +82,8 @@ if [[ -f "$FAILLOCK_CONF" ]]; then
     exit 0
   fi
 
-  # 1~10이면 '양호 후보'지만, authselect 미활성 시 설정이 무시될 수 있어 수동 확인 필요 유도
+  # 1~10이면 양호 후보.
+  # Rocky 계열 기본은 authselect with-faillock이나, authselect 미구성 환경에서는 PAM 직접 설정도 인정.
   if [[ "$deny" -le 10 ]]; then
     if [[ "$authselect_has_faillock" -eq 1 ]]; then
       status="양호"
@@ -81,12 +92,19 @@ if [[ -f "$FAILLOCK_CONF" ]]; then
       else
         current_state="faillock.conf deny=${deny}, authselect with-faillock"
       fi
+    elif [[ "$pam_faillock_active" -eq 1 ]]; then
+      status="양호"
+      if is_int "$unlock_time"; then
+        current_state="faillock.conf deny=${deny} (unlock_time=${unlock_time}s), pam_faillock 활성(${pam_faillock_source})"
+      else
+        current_state="faillock.conf deny=${deny}, pam_faillock 활성(${pam_faillock_source})"
+      fi
     else
       status="수동 확인 필요"
       if is_int "$unlock_time"; then
-        current_state="faillock.conf deny=${deny} (unlock_time=${unlock_time}s)이나 authselect with-faillock 미활성(적용 여부 확인 필요)"
+        current_state="faillock.conf deny=${deny} (unlock_time=${unlock_time}s)이나 authselect with-faillock/pam_faillock 미활성(적용 여부 확인 필요)"
       else
-        current_state="faillock.conf deny=${deny}이나 authselect with-faillock 미활성(적용 여부 확인 필요)"
+        current_state="faillock.conf deny=${deny}이나 authselect with-faillock/pam_faillock 미활성(적용 여부 확인 필요)"
       fi
     fi
     printf "%s\n%s\n" "$status" "$current_state"

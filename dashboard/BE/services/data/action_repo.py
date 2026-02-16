@@ -15,26 +15,6 @@ class ActionRepository:
     def __init__(self):
         # 파일 저장 경로 (환경에 맞게 수정하세요)
         self.base_dir = settings.ACTION_RESULTS_PATH
-        self.rollback_backup_requirements = {
-            "U-01": ["sshd_config.bak"],
-            "U-03": ["faillock.meta", "faillock_conf.bak"],
-            "U-04": ["etc_passwd.bak"],
-            "U-12": ["etc_profile.bak"],
-            "U-13": ["u13_encrypt.meta", "login_defs.bak"],
-            "U-16": ["etc_passwd.meta"],
-            "U-18": ["etc_shadow.meta"],
-            "U-19": ["etc_hosts.meta"],
-            "U-21": ["syslog_conf.meta"],
-            "U-22": ["etc_services.meta"],
-            "U-30": ["etc_profile_umask.bak"],
-            "U-34": ["finger_service.meta"],
-            "U-41": ["autofs_service.meta"],
-            "U-43": ["nis_service.meta"],
-            "U-44": ["tftp_talk_service.meta"],
-            "U-52": ["telnet_service.meta"],
-            "U-62": ["banner_backup.meta"],
-            "U-63": ["sudoers.meta"],
-        }
 
     def get_status(self, history_id: str) -> Optional[ActionStatusResponse]:
         """
@@ -167,31 +147,20 @@ class ActionRepository:
         if not requested_codes:
             requested_codes = [r.get("CHECK_CODE") for r in results if r.get("CHECK_CODE")]
 
-        backup_dir = Path("/tmp/autoever_action_backup") / history_id
-        backup_has_files = backup_dir.exists() and backup_dir.is_dir() and any(backup_dir.iterdir())
+        # NOTE:
+        # backup 파일은 대상 서버(remote)에 생성되며, 현재 백엔드 로컬 파일시스템에서
+        # 존재 여부를 신뢰성 있게 확인할 수 없다. (기존 로컬 경로 검사는 false-negative 유발)
         changed_codes = [
             str(r.get("CHECK_CODE") or "").strip()
             for r in results
             if str(r.get("ACTION_STATUS") or "").strip() == "조치완료" and str(r.get("CHECK_CODE") or "").strip()
         ]
         rollback_target_codes = changed_codes if changed_codes else ([] if results else requested_codes)
-        missing_backup_codes = []
-        if backup_dir.exists() and backup_dir.is_dir():
-            for code in rollback_target_codes:
-                req_files = self.rollback_backup_requirements.get(code, [])
-                if req_files and any(not (backup_dir / f).exists() for f in req_files):
-                    missing_backup_codes.append(code)
 
         session_status = (status_data.status if status_data else str(record.get("status", "UNKNOWN"))).upper()
-        rollback_ready = bool(backup_has_files) and session_status != "RUNNING" and not missing_backup_codes and bool(rollback_target_codes)
+        rollback_ready = session_status != "RUNNING" and bool(rollback_target_codes)
         if session_status == "RUNNING":
             rollback_reason = "진행중인 조치 세션은 롤백할 수 없습니다."
-        elif not backup_dir.exists():
-            rollback_reason = "백업 디렉토리가 존재하지 않습니다."
-        elif not backup_has_files:
-            rollback_reason = "백업 파일이 남아있지 않습니다."
-        elif missing_backup_codes:
-            rollback_reason = f"롤백 필수 백업 누락: {', '.join(missing_backup_codes)}"
         elif not rollback_target_codes:
             rollback_reason = "롤백 대상 항목이 없습니다."
         else:

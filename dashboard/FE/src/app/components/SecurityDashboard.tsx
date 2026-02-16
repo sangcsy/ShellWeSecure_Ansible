@@ -497,11 +497,11 @@ export function SecurityDashboard() {
     { id: "ubuntu24-server2", name: "ubuntu24-server2", ip: "192.168.1.302", os: "Ubuntu24" },
   ];
 
+  const preferredServerId = historyServerName ?? selectedServer;
   const currentServer = servers.find(
     (s) =>
-      s.id === selectedServer ||
-      s.id === historyServerName ||
-      s.name === historyServerName
+      s.id === preferredServerId ||
+      s.name === preferredServerId
   );
 
   useEffect(() => {
@@ -565,7 +565,7 @@ export function SecurityDashboard() {
       );
 
   const normalizeCode = (code: string) => normalizeUCode(code);
-  const resolveServerName = () => currentServer?.id ?? historyServerName ?? selectedServer;
+  const resolveServerName = () => historyServerName ?? currentServer?.id ?? selectedServer;
   const isActionDone = (status: string) => {
     const s = (status || "").trim();
     if (!s) return false;

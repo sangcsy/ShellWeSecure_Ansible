@@ -116,8 +116,15 @@ def run_action(
     """
     조치 실행: 별도 History 기록 없이 실행만 함 (필요 시 로직 추가) / 이행점검에 대한 게 있어야 될듯?
     """
+    normalized_execution_mode = _normalize_execution_mode(execution_mode)
     history_id = history_repo.generate_history_id()
-    history_repo.create_record(history_id, server_name, job_type=JobType.ACTION, target_codes=action_codes)
+    history_repo.create_record(
+        history_id,
+        server_name,
+        job_type=JobType.ACTION,
+        target_codes=action_codes,
+        execution_mode=normalized_execution_mode,
+    )
 
     api_url = f"http://localhost:8000/api/v1/action/check_result/{history_id}"
 
@@ -135,7 +142,7 @@ def run_action(
     if rollback_history_id:
         extra_vars += f" rollback_history_id={rollback_history_id}"
 
-    playbook_name = _action_playbook_for_mode(execution_mode, safe_mode)
+    playbook_name = _action_playbook_for_mode(normalized_execution_mode, safe_mode)
     command = [
         "ansible-playbook", str(settings.PLAYBOOK_PATH / playbook_name),
         "-i", str(settings.INVENTORY_PATH),

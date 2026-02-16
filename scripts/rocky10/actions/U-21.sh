@@ -114,8 +114,6 @@ for vf in "${vuln_files[@]}"; do
 done
 
 if [[ "$verify_ok" == true ]]; then
-  # 조치 완료 후 백업 파일 정리
-  rm -f "$BACKUP_FILE" 2>/dev/null
   printf "%s\n%s\n" "조치완료" "syslog 설정 파일 ${#vuln_files[@]}개 권한 조치 완료 (640, owner=root)"
   exit 0
 fi

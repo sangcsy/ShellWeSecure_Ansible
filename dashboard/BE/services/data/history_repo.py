@@ -126,6 +126,7 @@ class HistoryRepository:
         job_type: JobType = JobType.SCAN,
         target_codes: List[str] = None,
         scan_context: Optional[str] = None,
+        execution_mode: Optional[str] = None,
     ):
         
         # # 1. 저장할 경로 결정
@@ -175,6 +176,7 @@ class HistoryRepository:
             "job_type": job_type.value,
             "scan_scope": scan_scope if job_type == JobType.SCAN else None,
             "scan_context": scan_context if job_type == JobType.SCAN else None,
+            "execution_mode": execution_mode if job_type == JobType.ACTION else None,
             "requested_codes": target_codes if target_codes else [],
             "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "duration": 0,

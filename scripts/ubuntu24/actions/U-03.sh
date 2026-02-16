@@ -103,8 +103,6 @@ if is_int "$new_deny" && [[ "$new_deny" -ge 1 && "$new_deny" -le 10 ]]; then
   if [[ "$pam_faillock_active" == false ]]; then
     extra_msg=". 주의: PAM에 pam_faillock 미설정 - 수동 활성화 필요"
   fi
-  # 조치 완료 후 백업 파일 정리
-  rm -f "$BACKUP_FILE" 2>/dev/null
   printf "%s\n%s\n" "조치완료" "faillock.conf deny=${new_deny} 설정 완료 (이전: ${current_deny:-미설정})${extra_msg}"
   exit 0
 fi

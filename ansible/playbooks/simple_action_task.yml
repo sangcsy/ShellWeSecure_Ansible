@@ -32,32 +32,125 @@
       script:
         cmd: "{{ local_action_dir }}/{{ code }}.sh {{ action_mode }} {{ action_backup_dir }}"
       become: yes
-      register: action_output
+      register: action_output_apply
       failed_when: false 
       when: action_mode != 'rollback'
 
     - name: "{{ code }} - 롤백 실행 (rollback)"
       shell: "/tmp/autoever_manual_rollback.sh {{ code }} {{ action_backup_dir }}"
       become: yes
-      register: action_output
+      register: action_output_rollback
       failed_when: false
       when: action_mode == 'rollback'
 
     # 3. 데이터 정리
-    - name: "{{ code }} - 결과 데이터 파싱"
+    - name: "{{ code }} - 결과 데이터 파싱 (기본)"
       set_fact:
         current_ts: "{{ lookup('pipe', 'date \"+%Y-%m-%d %H:%M:%S\"') }}"
-        parsed_lines: "{{ action_output.stdout_lines | default([]) | map('trim') | reject('equalto', '') | list }}"
+        action_output_selected: "{{ action_output_rollback if action_mode == 'rollback' else action_output_apply }}"
 
-    - name: "{{ code }} - 파싱 결과 추출"
+    - name: "{{ code }} - 결과 데이터 파싱 (raw 라인)"
       set_fact:
-        final_status_raw: "{{ (parsed_lines[(parsed_lines | length) - 2] if (parsed_lines | length) >= 2 else (parsed_lines[0] if (parsed_lines | length) == 1 else '')) | trim }}"
-        final_msg: "{{ (parsed_lines[(parsed_lines | length) - 1] if (parsed_lines | length) >= 1 else '') | trim }}"
+        parsed_stdout_lines_raw: "{{ action_output_selected.stdout_lines | default([]) | map('trim') | reject('equalto', '') | list }}"
+        parsed_stderr_lines_raw: "{{ action_output_selected.stderr_lines | default([]) | map('trim') | reject('equalto', '') | list }}"
+        action_rc: "{{ action_output_selected.rc | default(-1) }}"
+
+    - name: "{{ code }} - 결과 데이터 파싱 (노이즈 제거)"
+      set_fact:
+        parsed_lines: "{{ parsed_stdout_lines_raw | default([]) | reject('match', '^Shared connection to .+ closed\\.$') | reject('match', '^Connection to .+ closed\\.$') | list }}"
+        parsed_stderr_lines: "{{ parsed_stderr_lines_raw | default([]) | reject('match', '^Shared connection to .+ closed\\.$') | reject('match', '^Connection to .+ closed\\.$') | list }}"
+
+    - name: "{{ code }} - 상태 후보 추출"
+      set_fact:
+        final_status_raw_from_stdout: >-
+          {{
+            (
+              parsed_lines
+              | default([])
+              | select('match', '^(조치완료|조치불필요|조치실패|롤백완료|DRY-RUN)$')
+              | list
+              | last
+              | default('')
+            ) | trim
+          }}
+        final_status_raw_from_stderr: >-
+          {{
+            (
+              parsed_stderr_lines
+              | default([])
+              | select('match', '^(조치완료|조치불필요|조치실패|롤백완료|DRY-RUN)$')
+              | list
+              | last
+              | default('')
+            ) | trim
+          }}
+
+    - name: "{{ code }} - 상태 결정"
+      set_fact:
+        final_status_raw: "{{ final_status_raw_from_stdout if final_status_raw_from_stdout | length > 0 else final_status_raw_from_stderr }}"
+
+    - name: "{{ code }} - 메시지 후보 추출"
+      set_fact:
+        final_msg_from_stdout_contract: >-
+          {{
+            (
+              (parsed_lines | default([]))[1]
+              if (
+                ((parsed_lines | default([])) | length) >= 2 and
+                ((parsed_lines | default([]))[0] is match('^(조치완료|조치불필요|조치실패|롤백완료|DRY-RUN)$'))
+              )
+              else ''
+            ) | trim
+          }}
+        final_msg_stdout: >-
+          {{
+            (
+              (
+                parsed_lines
+                | default([])
+                | reject('match', '^(조치완료|조치불필요|조치실패|롤백완료|DRY-RUN)$')
+                | list
+                | last
+                | default('')
+              )
+            ) | trim
+          }}
+        final_msg_stderr: >-
+          {{
+            (
+              (
+                parsed_stderr_lines
+                | default([])
+                | reject('match', '^(조치완료|조치불필요|조치실패|롤백완료|DRY-RUN)$')
+                | list
+                | last
+                | default('')
+              )
+            ) | trim
+          }}
+
+    - name: "{{ code }} - 메시지 결정"
+      set_fact:
+        final_msg: >-
+          {{
+            final_msg_from_stdout_contract
+            if (final_msg_from_stdout_contract | default('') | length) > 0
+            else ((final_msg_stdout | default('')) if (final_msg_stdout | default('') | length) > 0 else (final_msg_stderr | default('')))
+          }}
 
     - name: "{{ code }} - 결과 상태 정규화"
       set_fact:
-        final_status: "{{ final_status_raw if final_status_raw in ['조치완료', '조치불필요', '조치실패', '롤백완료', 'DRY-RUN'] else '조치실패' }}"
-        final_msg: "{{ final_msg if final_msg | length > 0 else '상세 정보 없음' }}"
+        final_status: "{{ final_status_raw if (final_status_raw | default('')) in ['조치완료', '조치불필요', '조치실패', '롤백완료', 'DRY-RUN'] else '조치실패' }}"
+        final_msg: >-
+          {{
+            final_msg | default('')
+            if (final_msg | default('') | length) > 0
+            else (
+              (action_output_selected.stderr | default('') | trim)
+              if (action_output_selected.stderr | default('') | trim | length > 0)
+              else ('스크립트 출력 없음 (rc=' ~ (action_rc | string) ~ ')')
+            )
+          }}
 
   rescue:
     - name: "{{ code }} - 예외 원인 분석 및 데이터 설정"

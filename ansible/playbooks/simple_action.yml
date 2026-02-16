@@ -5,6 +5,7 @@
   
   vars:
     action_list: "{{ target_codes.split(',') if target_codes is defined else all_action_checks }}"
+    action_exec_list: "{{ (action_list | reverse | list) if action_mode == 'rollback' else action_list }}"
     local_script_dir: "{{ playbook_dir }}/../../scripts/{{ os_type | default('Unknown') }}{{ os_version | default('') }}"
     local_action_dir: "{{ local_script_dir }}/actions"
     action_mode: "{{ mode | default('apply') }}"
@@ -88,7 +89,7 @@
 
         - name: 4. 보안 자동조치/롤백 실행 (항목별 실시간 보고)
           include_tasks: simple_action_task.yml
-          loop: "{{ action_list }}"
+          loop: "{{ action_exec_list }}"
           loop_control:
             loop_var: code
 

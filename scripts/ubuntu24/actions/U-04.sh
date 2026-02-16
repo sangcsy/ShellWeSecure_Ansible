@@ -97,8 +97,6 @@ while IFS=':' read -r user pass _; do
 done < "$PASSWD_FILE"
 
 if [[ ${#STILL_VULN[@]} -eq 0 && -f "$SHADOW_FILE" ]]; then
-  # 조치 완료 후 백업 파일 정리
-  rm -f "$BACKUP_FILE" "${BACKUP_DIR}/etc_shadow.bak" 2>/dev/null
   printf "%s\n%s\n" "조치완료" "pwconv 실행 완료, Shadow 비밀번호 사용 활성화"
   exit 0
 fi
