@@ -18,6 +18,24 @@ from models.schemas import JobType
 load_dotenv(dotenv_path=settings.DOTENV_PATH)
 history_repo = HistoryRepository()
 
+
+def _normalize_execution_mode(execution_mode: Optional[str]) -> str:
+    mode = (execution_mode or "normal").strip().lower()
+    return "availability" if mode == "availability" else "normal"
+
+
+def _scan_playbook_for_mode(execution_mode: Optional[str]) -> str:
+    mode = _normalize_execution_mode(execution_mode)
+    return "check.yml" if mode == "availability" else "simple_check.yml"
+
+
+def _action_playbook_for_mode(execution_mode: Optional[str], action_mode: str) -> str:
+    # rollback은 simple_action 경로만 지원한다.
+    if action_mode == "rollback":
+        return "simple_action.yml"
+    mode = _normalize_execution_mode(execution_mode)
+    return "action.yml" if mode == "availability" else "simple_action.yml"
+
 def _resolve_vault_password_file() -> str:
     """
     Vault 비밀번호 파일 경로를 우선순위대로 찾는다.
@@ -33,12 +51,10 @@ def _resolve_vault_password_file() -> str:
     return ""
 
 
-def __run_cmd(command: List[str], history_id: str, job_type: JobType, result_path: str = None) -> bool:
+def __run_cmd(command: List[str], history_id: str, job_type: JobType) -> bool:
     """Ansible 명령어 실행 공통 함수"""
 
     env_vars = os.environ.copy()
-    if result_path:
-        env_vars["RESULT_PATH"] = str(result_path)
     try:
         subprocess.Popen(
             command,
@@ -56,13 +72,19 @@ def __run_cmd(command: List[str], history_id: str, job_type: JobType, result_pat
 # --------------------------------------------------
 # 특정 서버에 대해 점검 실행
 # --------------------------------------------------
-def run_scan(server_name: str, target_codes: Optional[List[str]] = None) -> str:
+def run_scan(
+    server_name: str,
+    target_codes: Optional[List[str]] = None,
+    scan_context: Optional[str] = None,
+    execution_mode: Optional[str] = None,
+) -> str:
     history_id = history_repo.generate_history_id()
     history_repo.create_record(
         history_id,
         server_name,
         job_type=JobType.SCAN,
-        target_codes=target_codes
+        target_codes=target_codes,
+        scan_context=scan_context,
     )
 
     api_url = f"http://localhost:8000/api/v1/scan/check_result/{history_id}"
@@ -71,19 +93,26 @@ def run_scan(server_name: str, target_codes: Optional[List[str]] = None) -> str:
     if target_codes:
         extra_vars += f" target_codes={','.join(target_codes)}"
 
+    playbook_name = _scan_playbook_for_mode(execution_mode)
     command = [
-        "ansible-playbook", str(settings.PLAYBOOK_PATH / "simple_check.yml"),
+        "ansible-playbook", str(settings.PLAYBOOK_PATH / playbook_name),
         "-i", str(settings.INVENTORY_PATH),
         "--limit", server_name,
         "-e", extra_vars
     ]
-    __run_cmd(command, history_id, JobType.SCAN, result_path=str(settings.SCAN_RESULTS_PATH))
+    __run_cmd(command, history_id, JobType.SCAN)
     return history_id
 
 # --------------------------------------------------
 # 특정 서버에 대해 조치 실행 #TODO 확인 필요
 # --------------------------------------------------
-def run_action(server_name: str, action_codes: List[str]) -> str:
+def run_action(
+    server_name: str,
+    action_codes: List[str],
+    mode: str = "apply",
+    rollback_history_id: Optional[str] = None,
+    execution_mode: Optional[str] = None,
+) -> str:
     """
     조치 실행: 별도 History 기록 없이 실행만 함 (필요 시 로직 추가) / 이행점검에 대한 게 있어야 될듯?
     """
@@ -92,10 +121,23 @@ def run_action(server_name: str, action_codes: List[str]) -> str:
 
     api_url = f"http://localhost:8000/api/v1/action/check_result/{history_id}"
 
-    extra_vars = f"history_id={history_id} api_url={api_url} target_codes={','.join(action_codes)} job_type=ACTION"
+    safe_mode = (mode or "apply").strip().lower()
+    if safe_mode not in {"apply", "dry-run", "rollback"}:
+        safe_mode = "apply"
 
+    extra_vars = (
+        f"history_id={history_id} "
+        f"api_url={api_url} "
+        f"target_codes={','.join(action_codes)} "
+        f"job_type=ACTION "
+        f"mode={safe_mode}"
+    )
+    if rollback_history_id:
+        extra_vars += f" rollback_history_id={rollback_history_id}"
+
+    playbook_name = _action_playbook_for_mode(execution_mode, safe_mode)
     command = [
-        "ansible-playbook", str(settings.PLAYBOOK_PATH / "simple_action.yml"),
+        "ansible-playbook", str(settings.PLAYBOOK_PATH / playbook_name),
         "-i", str(settings.INVENTORY_PATH),
         "-l", server_name,
         "-e", extra_vars
@@ -107,7 +149,7 @@ def run_action(server_name: str, action_codes: List[str]) -> str:
     else:
         print("⚠️ [Runner] Vault 비밀번호 파일을 찾지 못했습니다. (ANSIBLE_VAULT_PASSWORD_FILE 또는 ~/.ansible/vault_pass.txt)")
 
-    __run_cmd(command, history_id, JobType.ACTION, result_path=str(settings.ACTION_RESULTS_PATH))
+    __run_cmd(command, history_id, JobType.ACTION)
 
     return history_id
 
