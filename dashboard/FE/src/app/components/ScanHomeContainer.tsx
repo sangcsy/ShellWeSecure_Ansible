@@ -3,6 +3,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ScanHomePage } from "./ScanHomePage";
 import { apiJson, clearAuthToken } from "./lib/api-client";
+import {
+  executionModeLabel,
+  getExecutionMode,
+  setExecutionMode,
+  toggleExecutionMode,
+  type ExecutionMode,
+} from "./lib/execution-mode";
 
 type ScanStatus = "완료" | "진행중" | "실패";
 
@@ -42,6 +49,7 @@ const SERVERS: Server[] = [
 
 export default function ScanHomeContainer() {
   const [histories, setHistories] = useState<ScanHistoryItem[]>([]);
+  const [executionMode, setExecutionModeState] = useState<ExecutionMode>(() => getExecutionMode());
   const navigate = useNavigate();
   const onLogout = useCallback(() => {
     clearAuthToken();
@@ -101,12 +109,12 @@ export default function ScanHomeContainer() {
 
 
   const runDiagnosis = useCallback(async (serverName: string) => {
-    const url = `/api/v1/diagnostics/run?server_name=${encodeURIComponent(serverName)}`;
+    const url = `/api/v1/diagnostics/run?server_name=${encodeURIComponent(serverName)}&execution_mode=${encodeURIComponent(executionMode)}`;
 
     return apiJson<{ status: string; historyId: string; serverName: string }>(url, {
       method: "POST",
     });
-  }, []);
+  }, [executionMode]);
 
 
   const onScanServer = useCallback(
@@ -121,20 +129,29 @@ export default function ScanHomeContainer() {
       }
 
       await runDiagnosis(server.name);
-      toast.success(`진단 시작: ${server.name}`);
+      toast.success(`진단 시작: ${server.name}`, { description: `실행 모드: ${executionModeLabel(executionMode)}` });
       await loadHome({ silent: true });
     },
-    [runDiagnosis, loadHome]
+    [runDiagnosis, loadHome, executionMode]
   );
 
 
 
   const onScanAll = useCallback(async () => {
-    await apiJson("/api/v1/diagnostics/run/all", { method: "POST" });
+    await apiJson(`/api/v1/diagnostics/run/all?execution_mode=${encodeURIComponent(executionMode)}`, { method: "POST" });
 
-    toast.success("전체 서버 진단 시작");
+    toast.success("전체 서버 진단 시작", { description: `실행 모드: ${executionModeLabel(executionMode)}` });
     await loadHome({ silent: true }); // 시작된 이력들 바로 보이게 1번만
-  }, [loadHome]);
+  }, [loadHome, executionMode]);
+
+  const onToggleExecutionMode = useCallback(() => {
+    setExecutionModeState((prev) => {
+      const next = toggleExecutionMode(prev);
+      setExecutionMode(next);
+      toast.info(`실행 모드 변경: ${executionModeLabel(next)}`);
+      return next;
+    });
+  }, []);
 
 
 
@@ -151,6 +168,8 @@ export default function ScanHomeContainer() {
       onScanServer={onScanServer}
       onScanAll={onScanAll}
       onOpenHistory={onOpenHistory}
+      executionMode={executionMode}
+      onToggleExecutionMode={onToggleExecutionMode}
     />
   );
 }

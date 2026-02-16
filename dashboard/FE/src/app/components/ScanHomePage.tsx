@@ -49,6 +49,8 @@ type ScanHomePageProps = {
   onScanServer?: (serverId: string) => Promise<void> | void;
   onScanAll?: () => Promise<void> | void;
   onLogout?: () => void;
+  executionMode?: "normal" | "availability";
+  onToggleExecutionMode?: () => void;
 
   servers?: Server[];
   histories?: ScanHistoryItem[];
@@ -213,16 +215,42 @@ useEffect(() => {
 
   const theme = getDashboardTheme(isDarkMode);
   const { bgColor, cardBg, borderColor, textPrimary, textSecondary, hoverBg, panelShadow, tableHeadBg, dividerTone } = theme;
+  const executionMode = props.executionMode ?? "normal";
+  const executionModeLabel = executionMode === "availability" ? "가용성 모드" : "일반 모드";
+  const executionModeAccentClass =
+    executionMode === "availability"
+      ? (
+        isDarkMode
+          ? "border-emerald-800/60 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
+          : "border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+      )
+      : (
+        isDarkMode
+          ? "border-orange-900/50 bg-orange-500/10 text-orange-300 hover:bg-orange-500/20"
+          : "border-orange-300 bg-orange-50 text-orange-700 hover:bg-orange-100"
+      );
 
 
-  // ✅ [CHANGED] 왼쪽(서버별 최근) 은 /diagnostics/status 데이터를 그대로 사용
+  // 서버별 최신 이력을 맵으로 만든 뒤, 화면은 항상 전체 서버 목록 기준으로 렌더링한다.
   const latestByServer = useMemo(() => {
     const map = new Map<string, ScanHistoryItem>();
     for (const h of statusList) {
-      map.set(h.serverName, h);
+      const prev = map.get(h.serverName);
+      if (!prev || h.startedAt > prev.startedAt) {
+        map.set(h.serverName, h);
+      }
     }
     return map;
   }, [statusList]);
+
+  const serverCards = useMemo(
+    () =>
+      servers.map((server) => ({
+        server,
+        latest: latestByServer.get(server.name),
+      })),
+    [servers, latestByServer]
+  );
 
 
   const latestOverall = useMemo(() => {
@@ -337,15 +365,23 @@ useEffect(() => {
               {/* 모두 진단하기 (원래 실패 자리 대체) */}
               {/* 모두 진단하기 */}
               <div className={`border ${borderColor} ${cardBg} p-3 flex flex-col justify-between`}>
-                <div className={`text-xs ${textSecondary} mb-2`}>// 전체 실행</div>
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <div className={`text-xs ${textSecondary}`}>// 실행 모드</div>
+                  <button
+                    onClick={() => props.onToggleExecutionMode?.()}
+                    className={`px-2 py-1 rounded border text-xs transition-colors ${executionModeAccentClass}`}
+                  >
+                    {executionModeLabel}
+                  </button>
+                </div>
 
                 <button
                   onClick={handleScanAll}
                   disabled={busyAll}
                   className={`w-full px-3 py-2 rounded border ${
                     busyAll ? "opacity-60 cursor-not-allowed" : ""
-                  } border-orange-900/50 bg-orange-500/10 text-orange-500 
-                    hover:bg-orange-500/20 transition-colors 
+                  } ${executionModeAccentClass}
+                    transition-colors 
                     flex items-center justify-center gap-2 text-xs`}
                 >
                   {busyAll ? (
@@ -385,40 +421,40 @@ useEffect(() => {
                 </>
               )}
               {!statusLoading && statusError && (
-                <div className={`text-xs ${textSecondary}`}>상태 조회 실패: {statusError}</div>
+                <div className={`text-xs ${textSecondary}`}>상태 조회 실패: {statusError} (서버별 진단은 계속 가능합니다)</div>
               )}
 
-              {!statusLoading && !statusError && statusList.map((item) => {
-                const busy = busyServerId === item.serverName;
-                const hasRun = normalizeDatetime(item.startedAt) !== null;
+              {!statusLoading && serverCards.map(({ server, latest }) => {
+                const busy = busyServerId === server.name;
+                const hasRun = !!latest && normalizeDatetime(latest.startedAt) !== null;
 
                 return (
                   <div
-                    key={item.serverName}
+                    key={server.name}
                     className={`border ${borderColor} ${cardBg} p-2 rounded`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
                           {/* ✅ 서버명: API serverName 그대로 */}
-                          <span className="text-orange-500 text-xs">{item.displayName || item.serverName}</span>
+                          <span className="text-orange-500 text-xs">{latest?.displayName || server.name}</span>
 
                           {/* IP는 status 응답에 없어서 SERVERS에서 찾아오기 */}
                           <span className={`text-xs ${textSecondary} truncate`}>
-                            ({serverByName[item.serverName]?.ip ?? "-"})
+                            ({server.ip ?? "-"})
                           </span>
                         </div>
 
                         {hasRun ? (
                           <div className={`text-xs ${textSecondary} mt-1 flex flex-wrap items-center gap-1.5`}>
-                            최근: {formatKoreanDate(item.startedAt)} {formatTime(item.startedAt)}{" "}
+                            최근: {formatKoreanDate(latest!.startedAt)} {formatTime(latest!.startedAt)}{" "}
                             <span className={dividerTone}>|</span>{" "}
-                            <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 ${getScanStatusBadgeMeta(item.status, isDarkMode).className}`}>
+                            <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 ${getScanStatusBadgeMeta(latest!.status, isDarkMode).className}`}>
                               {(() => {
-                                const ScanStatusIcon = getScanStatusBadgeMeta(item.status, isDarkMode).icon;
-                                return <ScanStatusIcon className={`size-3 ${item.status === "진행중" ? "animate-spin" : ""}`} />;
+                                const ScanStatusIcon = getScanStatusBadgeMeta(latest!.status, isDarkMode).icon;
+                                return <ScanStatusIcon className={`size-3 ${latest!.status === "진행중" ? "animate-spin" : ""}`} />;
                               })()}
-                              {item.status}
+                              {latest!.status}
                             </span>
                           </div>
                         ) : (
@@ -426,28 +462,28 @@ useEffect(() => {
                         )}
 
                         <div className={`text-xs ${textSecondary} mt-1 truncate`}>
-                          OS: {serverByName[item.serverName]?.os ?? "-"}
+                          OS: {server.os ?? "-"}
                         </div>
                       </div>
 
                       <div className="flex flex-col items-end gap-2 shrink-0">
                         <button
                           // ✅ 컨테이너 onScanServer는 "serverName"을 받으니까 그대로 item.serverName 전달
-                            onClick={() => handleScanServer(item.serverName)}
+                            onClick={() => handleScanServer(server.name)}
                             disabled={busy}
                             className={`px-2 py-1 rounded border ${busy ? "opacity-60 cursor-not-allowed" : ""}
-                            border-orange-900/50 bg-orange-500/10 text-orange-500 hover:bg-orange-500/20 transition-colors
+                            ${executionModeAccentClass} transition-colors
                             flex items-center gap-1 text-xs`}
                           >
                             {busy ? <RefreshCcw className="size-3 animate-spin" /> : <Play className="size-3" />}
                             진단하기
                           </button>
 
-                          {hasRun && (
+                          {hasRun && latest?.historyId && (
                             <button
                               onClick={(e) => {
                                 e.stopPropagation();
-                                handleOpenHistory(item.historyId);
+                                handleOpenHistory(latest.historyId);
                               }}
                               className={`px-2 py-1 rounded border transition-colors inline-flex items-center gap-1 whitespace-nowrap text-xs ${
                                 isDarkMode
@@ -462,13 +498,13 @@ useEffect(() => {
                         </div>
                       </div>
 
-                      {item.summary && hasRun && (
-                        <div className={`mt-2 text-xs ${textSecondary} flex items-center gap-2`}>
-                          <span>항목 {item.summary.total}</span>
+                      {latest?.summary && hasRun && (
+                        <div className={`mt-2 text-xs ${textSecondary} inline-flex items-center gap-2 whitespace-nowrap`}>
+                          <span>항목 {latest.summary.total}</span>
                           <span className={dividerTone}>|</span>
-                          <span className="text-red-500">취약 {item.summary.vulnerable}</span>
+                          <span className="text-red-500">취약 {latest.summary.vulnerable}</span>
                           <span className={dividerTone}>|</span>
-                          <span className="text-orange-500">긴급 {item.summary.critical}</span>
+                          <span className="text-orange-500">긴급 {latest.summary.critical}</span>
                         </div>
                       )}
                     </div>
@@ -615,7 +651,7 @@ useEffect(() => {
                             </td>
                             <td className={`py-3 px-3 ${textSecondary} whitespace-nowrap`}>
                               {sum ? (
-                                <div className="flex items-center gap-2 flex-wrap">
+                                <div className="inline-flex items-center gap-2 whitespace-nowrap">
                                   <span>항목 {sum.total}</span>
                                   <span className="text-red-500">취약 {sum.vulnerable}</span>
                                   <span className="text-orange-500">긴급 {sum.critical}</span>
