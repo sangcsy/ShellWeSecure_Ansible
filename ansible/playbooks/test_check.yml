@@ -6,6 +6,9 @@
   vars:
     check_list: "{{ target_codes.split(',') if target_codes is defined else all_checks }}"
     local_script_dir: "{{ playbook_dir }}/../../scripts"
+    local_test_result_dir: "{{ playbook_dir }}/../../docs/test/results"
+    test_run_id: "{{ lookup('pipe', 'date +%y%m%d-%H%M%S') }}-manual"
+    test_run_timestamp: "{{ lookup('pipe', 'date -u +%Y-%m-%dT%H:%M:%SZ') }}"
     scan_status: "RUNNING"
     results: []
     os_type: "Unknown"
@@ -71,3 +74,36 @@
               - "host={{ inventory_hostname }}"
               - "summary: total={{ test_total }}, vulnerable={{ test_vulnerable }}, good={{ test_good }}, manual={{ test_manual }}, error={{ test_error }}"
               - "error={{ error_message | default('') }}"
+
+        - name: 테스트 결과 저장 디렉토리 생성
+          file:
+            path: "{{ local_test_result_dir }}"
+            state: directory
+            mode: "0755"
+          delegate_to: localhost
+          become: no
+
+        - name: 💾 테스트 점검 결과 저장
+          copy:
+            dest: "{{ local_test_result_dir }}/{{ test_run_id }}_{{ inventory_hostname }}.json"
+            content: "{{ {
+              'RUN_ID': test_run_id,
+              'TIMESTAMP': test_run_timestamp,
+              'HOSTNAME': inventory_hostname,
+              'OS_TYPE': os_type,
+              'OS_VERSION': os_version,
+              'STATUS': scan_status,
+              'CHECK_COUNT': (results | length),
+              'SUMMARY': {
+                'total': test_total | int,
+                'vulnerable': test_vulnerable | int,
+                'good': test_good | int,
+                'manual': test_manual | int,
+                'error': test_error | int
+              },
+              'RESULTS': results,
+              'ERROR_MSG': error_message | default('')
+            } | to_nice_json(ensure_ascii=False) }}"
+            mode: "0644"
+          delegate_to: localhost
+          become: no
