@@ -147,22 +147,25 @@ class ActionRepository:
         if not requested_codes:
             requested_codes = [r.get("CHECK_CODE") for r in results if r.get("CHECK_CODE")]
 
-        # NOTE:
-        # backup 파일은 대상 서버(remote)에 생성되며, 현재 백엔드 로컬 파일시스템에서
-        # 존재 여부를 신뢰성 있게 확인할 수 없다. (기존 로컬 경로 검사는 false-negative 유발)
+        action_execution_mode = str(record.get("execution_mode") or "normal").strip().lower()
+        if action_execution_mode not in {"normal", "availability"}:
+            action_execution_mode = "normal"
+
         changed_codes = [
             str(r.get("CHECK_CODE") or "").strip()
             for r in results
             if str(r.get("ACTION_STATUS") or "").strip() == "조치완료" and str(r.get("CHECK_CODE") or "").strip()
         ]
-        rollback_target_codes = changed_codes if changed_codes else ([] if results else requested_codes)
+        rollback_target_codes = changed_codes
 
         session_status = (status_data.status if status_data else str(record.get("status", "UNKNOWN"))).upper()
-        rollback_ready = session_status != "RUNNING" and bool(rollback_target_codes)
+        rollback_ready = session_status != "RUNNING" and bool(rollback_target_codes) and action_execution_mode != "availability"
         if session_status == "RUNNING":
             rollback_reason = "진행중인 조치 세션은 롤백할 수 없습니다."
+        elif action_execution_mode == "availability":
+            rollback_reason = "가용성 모드 조치 이력은 현재 롤백을 지원하지 않습니다."
         elif not rollback_target_codes:
-            rollback_reason = "롤백 대상 항목이 없습니다."
+            rollback_reason = "롤백 대상 항목이 없습니다. (조치완료 항목 없음)"
         else:
             rollback_reason = ""
 
