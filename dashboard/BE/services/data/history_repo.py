@@ -119,7 +119,14 @@ class HistoryRepository:
     # ----------------------------------------------------------------
     # 1. 생성 (Create) - JobType 필수
     # ----------------------------------------------------------------
-    def create_record(self, history_id: str, server_name: str, job_type: JobType = JobType.SCAN, target_codes: List[str] = None):
+    def create_record(
+        self,
+        history_id: str,
+        server_name: str,
+        job_type: JobType = JobType.SCAN,
+        target_codes: List[str] = None,
+        scan_context: Optional[str] = None,
+    ):
         
         # # 1. 저장할 경로 결정
         # index_file, _ = self._get_paths(job_type)
@@ -149,11 +156,17 @@ class HistoryRepository:
             summary = {"total": len(target_codes) if target_codes else 0, "success": 0, "failed": 0}
 
         scan_scope = "partial" if (job_type == JobType.SCAN and target_codes) else "full"
-        display_name = (
-            f"{server_name} [부분 재점검 {len(target_codes)}개]"
-            if job_type == JobType.SCAN and target_codes
-            else server_name
-        )
+        display_name = server_name
+        if job_type == JobType.SCAN and target_codes:
+            if scan_context == "post_action":
+                scan_scope = "partial_post_action"
+                display_name = f"{server_name} [조치 후 재점검 {len(target_codes)}개]"
+            elif scan_context == "post_rollback":
+                scan_scope = "partial_post_rollback"
+                display_name = f"{server_name} [롤백 후 재점검 {len(target_codes)}개]"
+            else:
+                scan_scope = "partial"
+                display_name = f"{server_name} [부분 재점검 {len(target_codes)}개]"
 
         new_record = {
             "id": history_id,
@@ -161,6 +174,7 @@ class HistoryRepository:
             "display_name": display_name,
             "job_type": job_type.value,
             "scan_scope": scan_scope if job_type == JobType.SCAN else None,
+            "scan_context": scan_context if job_type == JobType.SCAN else None,
             "requested_codes": target_codes if target_codes else [],
             "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
             "duration": 0,
@@ -353,27 +367,29 @@ class HistoryRepository:
 
         # 4. 전체 완료 여부에 따라 상세 파일 status 갱신
         DONE_STATUSES = {"조치완료", "조치불필요", "조치실패", "롤백완료", "DRY-RUN", "SUCCESS", "FAIL", "FAILED"}
+        FAIL_STATUSES = {"조치실패", "FAIL", "FAILED"}
         if results and all((r.get("ACTION_STATUS") or "").strip() in DONE_STATUSES for r in results):
-            data["status"] = "SUCCESS"
+            has_failed = any((r.get("ACTION_STATUS") or "").strip() in FAIL_STATUSES for r in results)
+            data["status"] = "FAIL" if has_failed else "SUCCESS"
         else:
             data["status"] = "RUNNING"
 
         self._save_json(detail_file, data)
 
         # 5. 모든 항목이 완료되었으면 인덱스 파일의 상태도 갱신
-        if data.get("status") == "SUCCESS":
+        if data.get("status") in {"SUCCESS", "FAIL"}:
             index_file, _ = self._get_paths(job_type)
             index_data = self._load_json(index_file)
             target_item = next((item for item in index_data if item['id'] == history_id), None)
             if target_item:
-                target_item['status'] = "SUCCESS"
+                target_item['status'] = data.get("status")
                 try:
                     start = datetime.strptime(target_item['timestamp'], "%Y-%m-%d %H:%M:%S")
                     target_item['duration'] = int((datetime.now() - start).total_seconds())
                 except:
                     target_item['duration'] = 0
                 self._save_json(index_file, index_data)
-                print(f"✅ [Repo] Index status updated to SUCCESS for {history_id}")
+                print(f"✅ [Repo] Index status updated to {data.get('status')} for {history_id}")
 
     # ----------------------------------------------------------------
     # 3. 전체 조회 (SCAN + ACTION 병합 or 필터링)

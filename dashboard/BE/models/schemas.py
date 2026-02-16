@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field
-from typing import Any, List
+from typing import Any, List, Optional
 from enum import Enum
 
 # --- Enums (PDF의 Enum 정의 반영) ---
@@ -38,6 +38,38 @@ class ActionStatusResponse(BaseModel):
     serverName: str
     progress: ActionProgress
     results: List[Any] = [] # 현재까지 완료된 조치 결과 리스트
+
+
+class ActionRecentSession(BaseModel):
+    historyId: str
+    serverName: str
+    startedAt: str
+    durationSec: int = 0
+    status: str
+    targetCount: int = 0
+    completedCount: int = 0
+    successCount: int = 0
+    failedCount: int = 0
+    rollbackCount: int = 0
+    requestedCodes: List[str] = Field(default_factory=list)
+    rollbackReady: bool = False
+    rollbackReason: str = ""
+
+
+class ActionRollbackRequest(BaseModel):
+    action_history_id: str = Field(..., alias="actionHistoryId")
+    server_name: Optional[str] = Field(default=None, alias="serverName")
+
+    class Config:
+        populate_by_name = True
+
+
+class ActionRollbackResponse(BaseModel):
+    status: str
+    actionHistoryId: str
+    rollbackHistoryId: Optional[str] = None
+    serverName: str
+    message: str
 
 # --- Home Schema (페이지 1) ---
 class HistorySummary(BaseModel):
