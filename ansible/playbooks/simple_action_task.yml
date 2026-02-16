@@ -12,25 +12,36 @@
       when: not is_supported
 
     # 1. 스크립트 체크
-    - name: "{{ code }} - 스크립트 존재 확인"
+    - name: "{{ code }} - 스크립트 존재 확인 (apply/dry-run)"
       stat:
         path: "{{ local_action_dir }}/{{ code }}.sh"
       delegate_to: localhost
       register: action_stat
       become: no
+      when: action_mode != 'rollback'
 
-    - name: "{{ code }} - 스크립트 누락 처리"
+    - name: "{{ code }} - 스크립트 누락 처리 (apply/dry-run)"
       fail:
         msg: "ACTION_SCRIPT_MISSING"
-      when: not action_stat.stat.exists
+      when:
+        - action_mode != 'rollback'
+        - not action_stat.stat.exists
 
     # 2. 스크립트 실행
-    - name: "{{ code }} - 조치 실행"
+    - name: "{{ code }} - 조치 실행 (apply/dry-run)"
       script:
         cmd: "{{ local_action_dir }}/{{ code }}.sh {{ action_mode }} {{ action_backup_dir }}"
       become: yes
       register: action_output
       failed_when: false 
+      when: action_mode != 'rollback'
+
+    - name: "{{ code }} - 롤백 실행 (rollback)"
+      shell: "/tmp/autoever_manual_rollback.sh {{ code }} {{ action_backup_dir }}"
+      become: yes
+      register: action_output
+      failed_when: false
+      when: action_mode == 'rollback'
 
     # 3. 데이터 정리
     - name: "{{ code }} - 결과 데이터 파싱"

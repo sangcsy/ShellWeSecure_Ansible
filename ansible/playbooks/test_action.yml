@@ -1,0 +1,110 @@
+---
+- name: OT 보안 자동조치 (Terminal Test Mode)
+  hosts: all
+  gather_facts: no
+
+  vars:
+    action_list: "{{ target_codes.split(',') if target_codes is defined else all_action_checks }}"
+    local_script_dir: "{{ playbook_dir }}/../../scripts/{{ os_type | default('Unknown') }}{{ os_version | default('') }}"
+    local_action_dir: "{{ local_script_dir }}/actions"
+    action_mode: "{{ mode | default('dry-run') }}"
+    action_backup_root: "{{ backup_root | default('/tmp/autoever_action_backup_test') }}"
+    rollback_source_history_id: "{{ rollback_history_id | default('') }}"
+    manual_run_id: "{{ lookup('pipe', 'date +%y%m%d-%H%M%S') }}-manual"
+    action_backup_dir: "{{ action_backup_root }}/{{ rollback_source_history_id if (action_mode == 'rollback' and rollback_source_history_id | length > 0) else manual_run_id }}"
+
+    action_results: []
+    supported_codes:
+      - U-01
+      - U-03
+      - U-04
+      - U-12
+      - U-13
+      - U-16
+      - U-18
+      - U-19
+      - U-21
+      - U-22
+      - U-30
+      - U-34
+      - U-41
+      - U-43
+      - U-44
+      - U-52
+      - U-62
+      - U-63
+
+  tasks:
+    - name: 🛠️ 테스트 조치 프로세스 시작
+      block:
+        - name: 1. SSH 연결 확인
+          wait_for_connection:
+            timeout: 3
+          register: conn_result
+          ignore_unreachable: yes
+
+        - name: 2. 연결 실패 시 중단
+          fail:
+            msg: "SSH 접속 불가: {{ inventory_hostname }}"
+          when: conn_result.unreachable is defined and conn_result.unreachable
+
+        - name: 3. 시스템 정보 수집
+          setup:
+
+        - name: 4. OS 정보 변수 할당
+          set_fact:
+            os_type: "{{ ansible_distribution | lower }}"
+            os_version: "{{ ansible_distribution_major_version }}"
+            local_script_dir: "{{ playbook_dir }}/../../scripts/{{ ansible_distribution | lower }}{{ ansible_distribution_major_version }}"
+            local_action_dir: "{{ playbook_dir }}/../../scripts/{{ ansible_distribution | lower }}{{ ansible_distribution_major_version }}/actions"
+
+        - name: 5. 조치 백업 디렉토리 생성 (apply 모드)
+          file:
+            path: "{{ action_backup_dir }}"
+            state: directory
+            owner: root
+            mode: "0700"
+          become: yes
+          when: action_mode == 'apply'
+
+        - name: 6. 롤백 모드 필수 변수 확인
+          fail:
+            msg: "rollback 모드에서는 rollback_history_id가 필요합니다."
+          when:
+            - action_mode == 'rollback'
+            - rollback_source_history_id | length == 0
+
+        - name: 7. 수동 롤백 헬퍼 배포 (rollback 모드)
+          copy:
+            src: "{{ playbook_dir }}/../../scripts/common/manual_rollback.sh"
+            dest: "/tmp/autoever_manual_rollback.sh"
+            mode: "0755"
+          become: yes
+          when: action_mode == 'rollback'
+
+        - name: 8. 보안 자동조치/롤백 실행
+          include_tasks: test_action_task.yml
+          loop: "{{ action_list }}"
+          loop_control:
+            loop_var: code
+
+      rescue:
+        - name: 치명적 에러 발생 시 로그
+          debug:
+            msg: "플레이북 실행 중 예외가 발생했습니다. {{ ansible_failed_result.msg | default('UNKNOWN') }}"
+
+      always:
+        - name: 테스트 조치 요약 집계
+          set_fact:
+            action_total: "{{ action_results | length }}"
+            action_success_count: "{{ action_results | selectattr('ACTION_STATUS', 'in', ['조치완료', '조치불필요', 'DRY-RUN']) | list | length }}"
+            action_fail_count: "{{ action_results | selectattr('ACTION_STATUS', 'equalto', '조치실패') | list | length }}"
+            action_rollback_count: "{{ action_results | selectattr('ACTION_STATUS', 'equalto', '롤백완료') | list | length }}"
+
+        - name: 📋 테스트 조치 요약 출력
+          debug:
+            msg:
+              - "mode={{ action_mode }}"
+              - "host={{ inventory_hostname }}"
+              - "backup_dir={{ action_backup_dir }}"
+              - "summary: total={{ action_total }}, success={{ action_success_count }}, fail={{ action_fail_count }}, rollback={{ action_rollback_count }}"
