@@ -16,51 +16,56 @@
     max_cpu_threshold: 40.0
     max_memory_threshold: 60.0
     max_load_average: 1.5
-    check_interval: 5
-    script_timeout: 60
+    cpu_sample_sleep_seconds: 0.3
     script_nice_level: 19
-    script_ionice_class: 3
     emergency_stop: true
+    enable_per_code_monitoring: true
+    enable_critical_process_probe: false
+    enable_apply_confirmation_prompt: false
 
     # Slack 알림 설정 (선택사항)
     slack_webhook_url: "{{ lookup('env', 'SLACK_WEBHOOK_URL') | default('', true) }}"
-    enable_slack_notification: false
+    enable_slack_notification: true
     # ======================================
 
   tasks:
     # ========== 연결 테스트 ==========
     - name: 대상 서버 연결 테스트
       wait_for_connection:
-        timeout: 10
+        timeout: 5
       register: connection_test
       ignore_errors: yes
 
     - name: 연결 실패 시 결과 파일 생성
       block:
-        - name: 연결 실패 결과 JSON 저장
-          copy:
-            dest: "{{ lookup('env', 'RESULT_PATH') }}/{{ inventory_hostname }}_{{ run_timestamp }}_action.json"
-            content: "{{ {
-              'TIMESTAMP': run_timestamp,
-              'HOSTNAME': inventory_hostname,
-              'CONNECTION_STATUS': 'UNREACHABLE',
-              'ERROR': 'Failed to connect to target server',
-              'ACTION_MODE': action_mode,
-              'ACTION_COUNT': 0,
-              'RESULTS': []
-            } | to_nice_json(ensure_ascii=False) }}"
-            mode: '0644'
+        - name: 연결 실패 조치 결과 콜백 전송
+          uri:
+            url: "{{ api_url }}"
+            method: POST
+            body_format: json
+            body:
+              STATUS: "FAIL"
+              HOSTNAME: "{{ inventory_hostname }}"
+              OS_TYPE: "Unknown"
+              OS_VERSION: "Unknown"
+              TIMESTAMP: "{{ run_timestamp }}"
+              CHECK_COUNT: 0
+              RESULTS: []
+            status_code: 200
           delegate_to: localhost
           become: no
+          ignore_errors: yes
+          when: api_url is defined
 
         - name: 플레이북 종료
           meta: end_host
       when: connection_test is failed
 
-    # ========== Facts 수집 ==========
-    - name: Facts 수집
-      setup:
-      when: connection_test is succeeded
+    # ========== Dashboard 경로는 인벤토리 OS 변수 사용 ==========
+    - name: 인벤토리 OS 변수 사용 (Facts 수집 생략)
+      debug:
+        msg: "os_type={{ os_type }}, os_version={{ os_version }}"
+        verbosity: 2
 
     - name: 필수 변수 검증
       assert:
@@ -91,7 +96,7 @@
         action_results: []
         emergency_stopped: false
         system_monitoring: []
-        backup_timestamp: "{{ ansible_date_time.date | replace('-','') }}_{{ ansible_date_time.time | replace(':','') }}"
+        backup_timestamp: "{{ run_timestamp }}"
       become: no
 
     - name: 백업 디렉토리 경로 설정
@@ -108,14 +113,16 @@
           조치 항목: {{ action_list | join(', ') }}
           백업 경로: {{ backup_dir }}
           계속하려면 Enter, 중단하려면 Ctrl+C를 누르세요.
-      when: action_mode == 'apply'
+      when:
+        - action_mode == 'apply'
+        - enable_apply_confirmation_prompt | bool
 
     # ========== 대상 서버 사전 점검 ==========
     - name: "[대상 서버] 조치 시작 전 시스템 상태 확인"
       shell: |
         #!/bin/bash
         CPU=$(awk '{u=$2+$4; t=$2+$4+$5; if (NR==1){u1=u; t1=t;} else print ($2+$4-u1) * 100 / (t-t1) }' \
-              <(grep 'cpu ' /proc/stat) <(sleep 2;grep 'cpu ' /proc/stat) | awk '{printf "%.1f", $1}')
+              <(grep 'cpu ' /proc/stat) <(sleep {{ cpu_sample_sleep_seconds }};grep 'cpu ' /proc/stat) | awk '{printf "%.1f", $1}')
         MEM=$(free | grep Mem | awk '{printf "%.1f", $3/$2 * 100.0}')
         LOAD=$(cat /proc/loadavg | awk '{print $1}')
         echo "CPU:$CPU"
@@ -155,6 +162,7 @@
       changed_when: false
       failed_when: false
       become: yes
+      when: enable_critical_process_probe | bool
 
     # ========== APPLY 모드: 백업 디렉토리 생성 ==========
     - name: "[대상 서버] 백업 디렉토리 생성"
@@ -170,7 +178,7 @@
         - not (pre_check_overloaded is defined and pre_check_overloaded)
 
     # ========== 보안 자동조치 실행 ==========
-    - name: "[대상 서버] 보안 자동조치 실행 (부하 모니터링 포함)"
+    - name: "[대상 서버] 보안 자동조치 실행"
       include_tasks: action_task.yml
       loop: "{{ action_list }}"
       loop_control:
@@ -185,7 +193,7 @@
       shell: |
         #!/bin/bash
         CPU=$(awk '{u=$2+$4; t=$2+$4+$5; if (NR==1){u1=u; t1=t;} else print ($2+$4-u1) * 100 / (t-t1) }' \
-              <(grep 'cpu ' /proc/stat) <(sleep 2;grep 'cpu ' /proc/stat) | awk '{printf "%.1f", $1}')
+              <(grep 'cpu ' /proc/stat) <(sleep {{ cpu_sample_sleep_seconds }};grep 'cpu ' /proc/stat) | awk '{printf "%.1f", $1}')
         MEM=$(free | grep Mem | awk '{printf "%.1f", $3/$2 * 100.0}')
         LOAD=$(cat /proc/loadavg | awk '{print $1}')
         echo "CPU:$CPU"
@@ -216,23 +224,34 @@
         impact_level: "{{ 'CRITICAL' if (cpu_impact | float > 10 or mem_impact | float > 10 or load_impact | float > 0.5) else 'MODERATE' if (cpu_impact | float > 5 or mem_impact | float > 5 or load_impact | float > 0.2) else 'MINIMAL' }}"
       when: not (pre_check_overloaded is defined and pre_check_overloaded)
 
-    # ========== 결과 저장 ==========
-    - name: 조치 결과 JSON 저장
-      copy:
-        dest: "{{ lookup('env', 'RESULT_PATH') }}/{{ inventory_hostname }}_{{ run_timestamp }}_action.json"
-        content: "{{ {
-          'TIMESTAMP': run_timestamp,
-          'HOSTNAME': inventory_hostname,
-          'OS_TYPE': os_type,
-          'OS_VERSION': os_version,
-          'ACTION_MODE': action_mode,
-          'BACKUP_DIR': backup_dir,
-          'ACTION_COUNT': action_results | length,
-          'RESULTS': action_results
-        } | to_nice_json(ensure_ascii=False) }}"
-        mode: '0644'
+    - name: 조치 실패 건수 계산
+      set_fact:
+        action_failed_count: "{{ action_results | selectattr('ACTION_STATUS', 'equalto', '조치실패') | list | length }}"
+        action_script_missing_count: "{{ action_results | selectattr('ACTION_STATUS', 'equalto', 'SCRIPT_NOT_FOUND') | list | length }}"
+
+    - name: 조치 최종 상태 계산
+      set_fact:
+        action_status: "{{ 'FAIL' if (pre_check_overloaded is defined and pre_check_overloaded) or (emergency_stopped | default(false)) or ((action_failed_count | int + action_script_missing_count | int) > 0) else 'SUCCESS' }}"
+
+    # ========== 결과 콜백 ==========
+    - name: 조치 결과 콜백 전송
+      uri:
+        url: "{{ api_url }}"
+        method: POST
+        body_format: json
+        body:
+          STATUS: "{{ action_status }}"
+          HOSTNAME: "{{ inventory_hostname }}"
+          OS_TYPE: "{{ os_type }}"
+          OS_VERSION: "{{ os_version }}"
+          TIMESTAMP: "{{ run_timestamp }}"
+          CHECK_COUNT: "{{ action_results | length }}"
+          RESULTS: "{{ action_results }}"
+        status_code: 200
       delegate_to: localhost
       become: no
+      ignore_errors: yes
+      when: api_url is defined
 
     # ========== Slack 알림 (선택사항) ==========
     - name: "[알림] Slack으로 사전 부하 체크 실패 알림 전송"

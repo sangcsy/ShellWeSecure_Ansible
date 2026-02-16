@@ -1,11 +1,18 @@
 ---
 # ========== 대상 서버 실시간 모니터링 ==========
 
+- name: "[조치 전] 모니터링 비활성화 기본값 설정 ({{ code }})"
+  set_fact:
+    pre_cpu: 0.0
+    pre_mem: 0.0
+    pre_load: 0.0
+  when: not (enable_per_code_monitoring | bool)
+
 - name: "[조치 전] 대상 서버 현재 부하 확인 ({{ code }})"
   shell: |
     #!/bin/bash
     CPU=$(awk '{u=$2+$4; t=$2+$4+$5; if (NR==1){u1=u; t1=t;} else print ($2+$4-u1) * 100 / (t-t1) }' \
-          <(grep 'cpu ' /proc/stat) <(sleep 1;grep 'cpu ' /proc/stat) | awk '{printf "%.1f", $1}')
+          <(grep 'cpu ' /proc/stat) <(sleep {{ cpu_sample_sleep_seconds | default(0.3) }};grep 'cpu ' /proc/stat) | awk '{printf "%.1f", $1}')
     MEM=$(free | grep Mem | awk '{printf "%.1f", $3/$2 * 100.0}')
     LOAD=$(cat /proc/loadavg | awk '{print $1}')
     echo "CPU:$CPU"
@@ -15,12 +22,14 @@
   changed_when: false
   failed_when: false
   become: yes
+  when: enable_per_code_monitoring | bool
 
 - name: "[조치 전] 부하 상태 파싱 및 타입 변환"
   set_fact:
     pre_cpu: "{{ (pre_action_system.stdout_lines | select('match', '^CPU:') | list | first | default('CPU:0.0') | regex_replace('^CPU:', '') | trim | float) }}"
     pre_mem: "{{ (pre_action_system.stdout_lines | select('match', '^MEM:') | list | first | default('MEM:0.0') | regex_replace('^MEM:', '') | trim | float) }}"
     pre_load: "{{ (pre_action_system.stdout_lines | select('match', '^LOAD:') | list | first | default('LOAD:0.0') | regex_replace('^LOAD:', '') | trim | float) }}"
+  when: enable_per_code_monitoring | bool
 
 # ========== 긴급 중단 체크 ==========
 - name: "[긴급 중단] 대상 서버 부하 임계치 초과 확인"
@@ -52,7 +61,9 @@
         pre_mem | float > max_memory_threshold | float or
         pre_load | float > max_load_average | float
 
-  when: emergency_stop
+  when:
+    - emergency_stop
+    - enable_per_code_monitoring | bool
 
 # ========== 항목별 승인 모드 ==========
 - name: "[승인 대기] {{ code }} 조치 승인 요청"
@@ -66,10 +77,11 @@
     - action_approval_mode | bool
     - action_mode == 'apply'
     - not emergency_stopped
-    - >
+    - not (enable_per_code_monitoring | bool) or (
       pre_cpu | float <= max_cpu_threshold | float and
       pre_mem | float <= max_memory_threshold | float and
       pre_load | float <= max_load_average | float
+      )
 
 - name: "[승인 모드] {{ code }} 스킵 처리"
   set_fact:
@@ -85,10 +97,11 @@
     - approval_input is defined
     - approval_input.user_input is defined
     - approval_input.user_input | lower == 's'
-    - >
+    - not (enable_per_code_monitoring | bool) or (
       pre_cpu | float <= max_cpu_threshold | float and
       pre_mem | float <= max_memory_threshold | float and
       pre_load | float <= max_load_average | float
+      )
 
 # ========== 정상 조치 진행 ==========
 - name: "[조치 실행] {{ code }} 스크립트 실행"
@@ -119,7 +132,7 @@
       shell: |
         #!/bin/bash
         CPU=$(awk '{u=$2+$4; t=$2+$4+$5; if (NR==1){u1=u; t1=t;} else print ($2+$4-u1) * 100 / (t-t1) }' \
-              <(grep 'cpu ' /proc/stat) <(sleep 1;grep 'cpu ' /proc/stat) | awk '{printf "%.1f", $1}')
+              <(grep 'cpu ' /proc/stat) <(sleep {{ cpu_sample_sleep_seconds | default(0.3) }};grep 'cpu ' /proc/stat) | awk '{printf "%.1f", $1}')
         MEM=$(free | grep Mem | awk '{printf "%.1f", $3/$2 * 100.0}')
         LOAD=$(cat /proc/loadavg | awk '{print $1}')
         echo "CPU:$CPU"
@@ -129,19 +142,21 @@
       changed_when: false
       failed_when: false
       become: yes
+      when: enable_per_code_monitoring | bool
 
     - name: "[조치 후] 부하 상태 파싱 및 타입 변환"
       set_fact:
         post_cpu: "{{ (post_action_system.stdout_lines | select('match', '^CPU:') | list | first | default('CPU:0.0') | regex_replace('^CPU:', '') | trim | float) }}"
         post_mem: "{{ (post_action_system.stdout_lines | select('match', '^MEM:') | list | first | default('MEM:0.0') | regex_replace('^MEM:', '') | trim | float) }}"
         post_load: "{{ (post_action_system.stdout_lines | select('match', '^LOAD:') | list | first | default('LOAD:0.0') | regex_replace('^LOAD:', '') | trim | float) }}"
+      when: enable_per_code_monitoring | bool
 
     # 모니터링 이력 기록
     - name: 시스템 모니터링 이력 기록
       set_fact:
         system_monitoring: "{{ system_monitoring + [ {
           'CHECK_CODE': code,
-          'TIMESTAMP': ansible_date_time.iso8601,
+          'TIMESTAMP': lookup('pipe', 'date -u +%Y-%m-%dT%H:%M:%SZ'),
           'BEFORE': {'CPU': pre_cpu, 'MEM': pre_mem, 'LOAD': pre_load},
           'AFTER': {'CPU': post_cpu, 'MEM': post_mem, 'LOAD': post_load},
           'DELTA': {
@@ -150,6 +165,7 @@
             'LOAD': ((post_load | float - pre_load | float) | round(2))
           }
         } ] }}"
+      when: enable_per_code_monitoring | bool
 
     # 출력 파싱 (2줄: ACTION_STATUS, ACTION_DETAIL)
     - name: 출력 라인 파싱
@@ -175,10 +191,11 @@
 
   when: >
     not emergency_stopped and (
+    not (enable_per_code_monitoring | bool) or (
     pre_cpu | float <= max_cpu_threshold | float and
     pre_mem | float <= max_memory_threshold | float and
     pre_load | float <= max_load_average | float
-    ) and (
+    )) and (
     not (action_approval_mode | bool and action_mode == 'apply' and approval_input is defined and approval_input.user_input is defined and approval_input.user_input | lower == 's')
     )
 
@@ -187,7 +204,7 @@
   debug:
     msg: "{{ code }}: false"
   when: >
-    emergency_stopped or
+    (enable_per_code_monitoring | bool and emergency_stopped) or
     (pre_cpu | float > max_cpu_threshold | float or
     pre_mem | float > max_memory_threshold | float or
     pre_load | float > max_load_average | float) or
