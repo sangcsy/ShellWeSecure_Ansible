@@ -4,14 +4,13 @@
   gather_facts: no
   
   vars:
-    # API 서버 주소 (끝에 / 빼주세요)
-    api_host: "http://127.0.0.1:8000"
     action_list: "{{ target_codes.split(',') if target_codes is defined else all_action_checks }}"
     local_script_dir: "{{ playbook_dir }}/../../scripts/{{ os_type | default('Unknown') }}{{ os_version | default('') }}"
     local_action_dir: "{{ local_script_dir }}/actions"
     action_mode: "{{ mode | default('apply') }}"
     action_backup_root: "{{ backup_root | default('/tmp/autoever_action_backup') }}"
-    action_backup_dir: "{{ action_backup_root }}/{{ history_id | default('adhoc') }}"
+    rollback_source_history_id: "{{ rollback_history_id | default('') }}"
+    action_backup_dir: "{{ action_backup_root }}/{{ rollback_source_history_id if (action_mode == 'rollback' and rollback_source_history_id | length > 0) else (history_id | default('adhoc')) }}"
     
     # 상태 관리용
     action_results: []
@@ -48,8 +47,13 @@
             msg: "SSH 접속 불가"
           when: conn_result.unreachable is defined and conn_result.unreachable
 
-        - name: 3. 시스템 정보 수집
+        - name: 3. 시스템 정보 최소 수집 (성능 최적화)
           setup:
+            gather_subset:
+              - min
+            filter:
+              - ansible_distribution
+              - ansible_distribution_major_version
 
         - name: 3-0. OS 정보 변수 할당
           set_fact:
@@ -67,7 +71,22 @@
           become: yes
           when: action_mode == 'apply'
 
-        - name: 4. 보안 자동조치 실행 (항목별 실시간 보고)
+        - name: 3-2. 롤백 모드 필수 변수 확인
+          fail:
+            msg: "rollback 모드에서는 rollback_history_id가 필요합니다."
+          when:
+            - action_mode == 'rollback'
+            - rollback_source_history_id | length == 0
+
+        - name: 3-3. 수동 롤백 헬퍼 배포 (rollback 모드)
+          copy:
+            src: "{{ playbook_dir }}/../../scripts/common/manual_rollback.sh"
+            dest: "/tmp/autoever_manual_rollback.sh"
+            mode: "0755"
+          become: yes
+          when: action_mode == 'rollback'
+
+        - name: 4. 보안 자동조치/롤백 실행 (항목별 실시간 보고)
           include_tasks: simple_action_task.yml
           loop: "{{ action_list }}"
           loop_control:
