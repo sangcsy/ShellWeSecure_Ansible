@@ -486,8 +486,6 @@ export function RemediationModal({
               <div className="text-xs rounded border p-2">{currentConfirmItem.currentState}</div>
               <div className={`text-xs ${sub}`}>조치 후 기대 상태</div>
               <div className="text-xs rounded border p-2 text-green-500">{currentConfirmItem.recommendedState}</div>
-              <div className={`text-xs ${sub}`}>점검/변경 관련 명령</div>
-              <div className="text-xs rounded border p-2 font-mono">{currentConfirmItem.inspectionCode || "-"}</div>
               <div className={`text-xs ${sub}`}>예상 영향</div>
               <div className="text-xs rounded border p-2">{currentConfirmItem.operationalMeaning || "-"}</div>
             </div>

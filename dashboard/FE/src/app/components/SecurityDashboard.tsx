@@ -37,11 +37,21 @@ import { RemediationModal, type RemediationState } from "./RemediationModal";
 import { getDashboardTheme } from "./ui/dashboard-theme";
 import { useThemeMode } from "./ui/theme-mode";
 import { useDashboardData } from "./hooks/use-dashboard-data";
+import { useServerCatalog } from "./hooks/use-server-catalog";
 import { apiJson, clearAuthToken } from "./lib/api-client";
+import {
+  executionModeLabel,
+  getExecutionMode,
+  setExecutionMode,
+  toggleExecutionMode,
+  type ExecutionMode,
+} from "./lib/execution-mode";
 import ExcelJS from "exceljs";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "./ui/sheet";
 
 type Severity = "critical" | "high" | "medium" | "low";
+type SeverityLevel = "high" | "medium" | "low";
+type SeverityFilter = "전체" | SeverityLevel;
 type Status = "양호" | "취약" | "수동 확인 필요" | "점검 불가";
 
 interface Vulnerability {
@@ -57,6 +67,49 @@ interface Vulnerability {
   recommendedState: string;
   operationalMeaning: string;
   inspectionCode: string;
+}
+
+interface ActionResultItem {
+  CHECK_CODE?: string;
+  ACTION_STATUS?: string;
+  CURRENT_STATE?: string;
+  TIMESTAMP?: string;
+}
+
+interface ActionStatusPayload {
+  historyId: string;
+  status: string;
+  serverName: string;
+  progress: {
+    current: number;
+    total: number;
+    percent: number;
+  };
+  results: ActionResultItem[];
+}
+
+interface RecentActionSession {
+  historyId: string;
+  serverName: string;
+  startedAt: string;
+  durationSec: number;
+  status: string;
+  targetCount: number;
+  completedCount: number;
+  successCount: number;
+  failedCount: number;
+  rollbackCount: number;
+  requestedCodes: string[];
+  rollbackReady: boolean;
+  rollbackReason: string;
+}
+
+interface RollbackRunResponse {
+  status: string;
+  actionHistoryId: string;
+  rollbackHistoryId?: string;
+  serverName: string;
+  message: string;
 }
 
 const mockVulnerabilities: Vulnerability[] = [
@@ -174,9 +227,12 @@ const mockVulnerabilities: Vulnerability[] = [
   }
 ];
 
+const normalizeSeverityLevel = (severity: Severity): SeverityLevel => (
+  severity === "critical" ? "high" : severity
+);
+
 const getSeverityLabel = (severity: Severity) => {
-  switch (severity) {
-    case "critical": return "긴급";
+  switch (normalizeSeverityLevel(severity)) {
     case "high": return "높음";
     case "medium": return "보통";
     case "low": return "낮음";
@@ -184,16 +240,15 @@ const getSeverityLabel = (severity: Severity) => {
 };
 
 const getSeverityColor = (severity: Severity, isDark: boolean) => {
+  const normalized = normalizeSeverityLevel(severity);
   if (isDark) {
-    switch (severity) {
-      case "critical": return "text-red-500";
+    switch (normalized) {
       case "high": return "text-orange-500";
       case "medium": return "text-yellow-500";
       case "low": return "text-zinc-400";
     }
   } else {
-    switch (severity) {
-      case "critical": return "text-red-600";
+    switch (normalized) {
       case "high": return "text-orange-600";
       case "medium": return "text-yellow-600";
       case "low": return "text-slate-500";
@@ -253,6 +308,36 @@ const getStatusBadgeMeta = (status: Status, isDark: boolean) => {
 };
 
 const getStatusLabel = (status: Status) => (status === "수동 확인 필요" ? "수동 확인" : status);
+
+const getActionSessionStatusLabel = (status: string) => {
+  const s = (status || "").trim().toUpperCase();
+  if (s === "SUCCESS" || s === "완료".toUpperCase()) return "완료";
+  if (s === "RUNNING" || s === "진행중".toUpperCase()) return "진행중";
+  if (s === "FAIL" || s === "FAILED" || s === "실패".toUpperCase()) return "실패";
+  return status || "UNKNOWN";
+};
+
+const getActionSessionStatusClass = (status: string, isDark: boolean) => {
+  const s = (status || "").trim().toUpperCase();
+  if (s === "SUCCESS" || s === "완료".toUpperCase()) {
+    return isDark
+      ? "text-green-300 bg-green-500/15 border-green-500/40"
+      : "text-green-700 bg-green-100 border-green-300";
+  }
+  if (s === "RUNNING" || s === "진행중".toUpperCase()) {
+    return isDark
+      ? "text-cyan-300 bg-cyan-500/15 border-cyan-500/40"
+      : "text-cyan-700 bg-cyan-100 border-cyan-300";
+  }
+  if (s === "FAIL" || s === "FAILED" || s === "실패".toUpperCase()) {
+    return isDark
+      ? "text-red-300 bg-red-500/15 border-red-500/40"
+      : "text-red-700 bg-red-100 border-red-300";
+  }
+  return isDark
+    ? "text-zinc-300 bg-zinc-500/15 border-zinc-500/40"
+    : "text-zinc-700 bg-zinc-100 border-zinc-300";
+};
 
 const splitDateTime = (value: string) => {
   if (!value) return { date: "-", time: "-" };
@@ -374,8 +459,9 @@ export function SecurityDashboard() {
   const [searchQuery, setSearchQuery] = useState("");
   const [categoryFilter, setCategoryFilter] = useState<string>("전체");
   const [statusFilter, setStatusFilter] = useState<Status | "전체">("전체");
-  const [severityFilter, setSeverityFilter] = useState<Severity | "전체">("전체");
-  const [selectedServer, setSelectedServer] = useState<string>("rocky9-server1");
+  const [severityFilter, setSeverityFilter] = useState<SeverityFilter>("전체");
+  const [selectedServer, setSelectedServer] = useState<string>("");
+  const [executionMode, setExecutionModeState] = useState<ExecutionMode>(() => getExecutionMode());
   const [isRemediationOpen, setIsRemediationOpen] = useState(false);
   const [remStateByCode, setRemStateByCode] = useState<Record<string, RemediationState>>({});
   const [remErrorByCode, setRemErrorByCode] = useState<Record<string, string | undefined>>({});
@@ -386,6 +472,15 @@ export function SecurityDashboard() {
   const [postActionRecheckCodes, setPostActionRecheckCodes] = useState<string[]>([]);
   const [recheckRunning, setRecheckRunning] = useState(false);
   const [recheckError, setRecheckError] = useState<string | null>(null);
+  const [recentAction, setRecentAction] = useState<RecentActionSession | null>(null);
+  const [recentActionLoading, setRecentActionLoading] = useState(false);
+  const [recentActionError, setRecentActionError] = useState<string | null>(null);
+  const [recentActionDetailOpen, setRecentActionDetailOpen] = useState(false);
+  const [recentActionDetailLoading, setRecentActionDetailLoading] = useState(false);
+  const [recentActionDetail, setRecentActionDetail] = useState<ActionStatusPayload | null>(null);
+  const [recentRecheckRunning, setRecentRecheckRunning] = useState(false);
+  const [rollbackConfirmOpen, setRollbackConfirmOpen] = useState(false);
+  const [rollbackRunning, setRollbackRunning] = useState(false);
   const [isChatbotSheetOpen, setIsChatbotSheetOpen] = useState(false);
   const {
     vulnerabilities,
@@ -394,25 +489,24 @@ export function SecurityDashboard() {
     historyDisplayName,
     isLoading,
   } = useDashboardData(historyId);
-  const servers = [
-    { id: "rocky9-server1", name: "rocky9-server1", ip: "192.168.1.101", os: "Rocky9" },
-    { id: "rocky9-server2", name: "rocky9-server2", ip: "192.168.1.102", os: "Rocky9" },
-    { id: "rocky10-server1", name: "rocky10-server1", ip: "192.168.1.201", os: "Rocky10" },
-    { id: "rocky10-server2", name: "rocky10-server2", ip: "192.168.1.202", os: "Rocky10" },
-    { id: "ubuntu24-server1", name: "ubuntu24-server1", ip: "192.168.1.301", os: "Ubuntu24" },
-    { id: "ubuntu24-server2", name: "ubuntu24-server2", ip: "192.168.1.302", os: "Ubuntu24" },
-  ];
+  const { servers } = useServerCatalog();
 
+  const preferredServerId = historyServerName ?? selectedServer;
   const currentServer = servers.find(
     (s) =>
-      s.id === selectedServer ||
-      s.id === historyServerName ||
-      s.name === historyServerName
+      s.id === preferredServerId ||
+      s.name === preferredServerId
   );
 
   useEffect(() => {
-    if (historyServerName) setSelectedServer(historyServerName);
-  }, [historyServerName]);
+    if (historyServerName) {
+      setSelectedServer(historyServerName);
+      return;
+    }
+    if (!selectedServer && servers.length > 0) {
+      setSelectedServer(servers[0].name);
+    }
+  }, [historyServerName, selectedServer, servers]);
 
   // 필터링된 취약점 목록
   const sourceVulnerabilities = historyId ? vulnerabilities : mockVulnerabilities;
@@ -425,7 +519,7 @@ export function SecurityDashboard() {
         vuln.description.toLowerCase().includes(q);
       const matchesCategory = categoryFilter === "전체" || vuln.category === categoryFilter;
       const matchesStatus = statusFilter === "전체" || vuln.status === statusFilter;
-      const matchesSeverity = severityFilter === "전체" || vuln.severity === severityFilter;
+      const matchesSeverity = severityFilter === "전체" || normalizeSeverityLevel(vuln.severity) === severityFilter;
       return matchesSearch && matchesCategory && matchesStatus && matchesSeverity;
     });
   }, [sourceVulnerabilities, searchQuery, categoryFilter, statusFilter, severityFilter]);
@@ -457,9 +551,21 @@ export function SecurityDashboard() {
 
   const theme = getDashboardTheme(isDarkMode);
   const { bgColor, cardBg, borderColor, textPrimary, textSecondary, hoverBg, panelShadow, tableHeadBg, dividerTone } = theme;
+  const executionModeAccentClass =
+    executionMode === "availability"
+      ? (
+        isDarkMode
+          ? "border-emerald-800/60 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25"
+          : "border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+      )
+      : (
+        isDarkMode
+          ? "border-orange-900/50 bg-orange-500/10 text-orange-300 hover:bg-orange-500/20"
+          : "border-orange-300 bg-orange-50 text-orange-700 hover:bg-orange-100"
+      );
 
   const normalizeCode = (code: string) => normalizeUCode(code);
-  const resolveServerName = () => currentServer?.id ?? historyServerName ?? selectedServer;
+  const resolveServerName = () => historyServerName ?? currentServer?.name ?? selectedServer;
   const isActionDone = (status: string) => {
     const s = (status || "").trim();
     if (!s) return false;
@@ -482,10 +588,171 @@ export function SecurityDashboard() {
     clearAuthToken();
     navigate("/login", { replace: true });
   };
+  const handleToggleExecutionMode = () => {
+    setExecutionModeState((prev) => {
+      const next = toggleExecutionMode(prev);
+      setExecutionMode(next);
+      toast.info(`실행 모드 변경: ${executionModeLabel(next)}`);
+      return next;
+    });
+  };
 
   const remediationItems = sourceVulnerabilities
     .filter((v) => ACTIONABLE_SET.has(normalizeCode(v.code)))
     .sort((a, b) => (actionOrder.get(normalizeCode(a.code)) ?? 999) - (actionOrder.get(normalizeCode(b.code)) ?? 999));
+  const recentActionDetailResults = recentActionDetail?.results ?? [];
+  const recentActionDetailSuccessCount = recentActionDetailResults.filter((r) => isActionSuccess(String(r?.ACTION_STATUS ?? ""))).length;
+  const recentActionDetailRollbackCount = recentActionDetailResults.filter((r) => String(r?.ACTION_STATUS ?? "").trim() === "롤백완료").length;
+  const recentActionDetailFailedCount = recentActionDetailResults.length - recentActionDetailSuccessCount - recentActionDetailRollbackCount;
+
+  const loadRecentActionSession = async (serverName: string, quiet = false) => {
+    if (!historyId || !serverName) return;
+    setRecentActionLoading(true);
+    if (!quiet) setRecentActionError(null);
+    try {
+      const url = `/api/v1/action/recent?server_name=${encodeURIComponent(serverName)}`;
+      const data = await apiJson<RecentActionSession | null>(url);
+      setRecentAction(data);
+      setRecentActionError(null);
+    } catch (e: any) {
+      const msg = e?.message ?? "최근 조치 세션 조회 실패";
+      setRecentAction(null);
+      setRecentActionError(msg);
+      if (!quiet) toast.error("최근 조치 세션 조회 실패", { description: msg });
+    } finally {
+      setRecentActionLoading(false);
+    }
+  };
+
+  const handleOpenRecentActionResult = async () => {
+    if (!recentAction) return;
+    setRecentActionDetailLoading(true);
+    try {
+      const data = await apiJson<ActionStatusPayload>(`/api/v1/action/status/${recentAction.historyId}`);
+      setRecentActionDetail(data);
+      setRecentActionDetailOpen(true);
+    } catch (e: any) {
+      toast.error("조치 결과 조회 실패", { description: e?.message ?? "상세 조회 실패" });
+    } finally {
+      setRecentActionDetailLoading(false);
+    }
+  };
+
+  const handleRunRecentRecheck = async () => {
+    const serverName = resolveServerName();
+    const targetCodes = Array.from(new Set((recentAction?.requestedCodes ?? []).map((c) => normalizeCode(c)))).filter(Boolean);
+    if (!serverName) {
+      toast.error("재점검 대상 서버를 찾을 수 없습니다.");
+      return;
+    }
+    if (targetCodes.length === 0) {
+      toast.error("최근 조치 세션의 재점검 대상 항목이 없습니다.");
+      return;
+    }
+
+    setRecentRecheckRunning(true);
+    try {
+      const runUrl = `/api/v1/diagnostics/run?server_name=${encodeURIComponent(serverName)}&execution_mode=${encodeURIComponent(executionMode)}`;
+      const runData = await apiJson<{ historyId?: string }>(runUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          target_codes: targetCodes,
+          recheck_context: recentAction?.rollbackCount > 0 ? "post_rollback" : "post_action",
+        }),
+      });
+      const newHistoryId: string | undefined = runData?.historyId;
+      if (!newHistoryId) throw new Error("재점검 historyId 누락");
+
+      for (let i = 0; i < 180; i++) {
+        await sleep(1000);
+        let stData: any;
+        try {
+          stData = await apiJson<any>(`/api/v1/scan/status/${newHistoryId}`);
+        } catch {
+          continue;
+        }
+        const raw = String(stData?.status ?? "").trim().toUpperCase();
+        if (raw === "SUCCESS" || raw === "완료".toUpperCase()) {
+          toast.success("부분 재점검이 완료되었습니다.");
+          navigate(`/dashboard/report/${encodeURIComponent(newHistoryId)}`);
+          return;
+        }
+        if (raw === "FAIL" || raw === "FAILED" || raw === "실패".toUpperCase()) {
+          throw new Error("부분 재점검 실행은 완료됐지만 실패 상태입니다.");
+        }
+      }
+
+      throw new Error("부분 재점검 상태 확인 시간 초과");
+    } catch (e: any) {
+      toast.error("부분 재점검 실행 실패", { description: e?.message ?? "재점검 실행 실패" });
+    } finally {
+      setRecentRecheckRunning(false);
+    }
+  };
+
+  const handleRunRollback = async () => {
+    if (!recentAction) return;
+    setRollbackRunning(true);
+    try {
+      const serverName = resolveServerName();
+      const data = await apiJson<RollbackRunResponse>("/api/v1/action/rollback/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          actionHistoryId: recentAction.historyId,
+          serverName,
+        }),
+      });
+      const rollbackHistoryId = (data?.rollbackHistoryId ?? "").trim();
+      if (!rollbackHistoryId) {
+        toast.error("롤백 실행 실패", { description: data?.message ?? "rollbackHistoryId 누락" });
+        return;
+      }
+
+      toast.success("롤백 실행 요청 완료", { description: data?.message ?? "롤백 작업이 시작되었습니다." });
+
+      for (let i = 0; i < 180; i++) {
+        await sleep(1000);
+        let stData: any;
+        try {
+          stData = await apiJson<any>(`/api/v1/action/status/${rollbackHistoryId}`);
+        } catch {
+          continue;
+        }
+        const raw = String(stData?.status ?? "").trim().toUpperCase();
+        if (raw === "SUCCESS" || raw === "완료".toUpperCase()) {
+          toast.success("롤백이 완료되었습니다.");
+          const resolved = resolveServerName();
+          if (resolved) await loadRecentActionSession(resolved, true);
+          return;
+        }
+        if (raw === "FAIL" || raw === "FAILED" || raw === "실패".toUpperCase()) {
+          throw new Error("롤백 실행은 완료됐지만 실패 상태입니다.");
+        }
+      }
+
+      throw new Error("롤백 상태 확인 시간 초과");
+    } catch (e: any) {
+      toast.error("롤백 실행 실패", { description: e?.message ?? "롤백 실행 실패" });
+    } finally {
+      setRollbackRunning(false);
+      setRollbackConfirmOpen(false);
+      const serverName = resolveServerName();
+      if (serverName) void loadRecentActionSession(serverName, true);
+    }
+  };
+
+  useEffect(() => {
+    if (!historyId) {
+      setRecentAction(null);
+      setRecentActionError(null);
+      return;
+    }
+    const serverName = resolveServerName();
+    if (!serverName) return;
+    void loadRecentActionSession(serverName, true);
+  }, [historyId, historyServerName, selectedServer]);
 
   const openDetail = async (vuln: Vulnerability) => {
     if (!historyId) {
@@ -556,7 +823,7 @@ export function SecurityDashboard() {
 
     setBulkRunning(true);
     try {
-      const runUrl = `/api/v1/action/run?server_name=${encodeURIComponent(serverName)}`;
+      const runUrl = `/api/v1/action/run?server_name=${encodeURIComponent(serverName)}&execution_mode=${encodeURIComponent(executionMode)}`;
       const runData = await apiJson<{ historyId?: string }>(runUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -633,6 +900,7 @@ export function SecurityDashboard() {
       toast.error("조치 실행 실패", { description: msg });
     } finally {
       setBulkRunning(false);
+      void loadRecentActionSession(serverName, true);
     }
   };
 
@@ -652,12 +920,15 @@ export function SecurityDashboard() {
     setRecheckRunning(true);
     setRecheckError(null);
     try {
-      const runUrl = `/api/v1/diagnostics/run?server_name=${encodeURIComponent(serverName)}`;
+      const runUrl = `/api/v1/diagnostics/run?server_name=${encodeURIComponent(serverName)}&execution_mode=${encodeURIComponent(executionMode)}`;
       const targetCodes = postActionRecheckCodes;
       const runData = await apiJson<{ historyId?: string }>(runUrl, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ target_codes: targetCodes }),
+        body: JSON.stringify({
+          target_codes: targetCodes,
+          recheck_context: "post_action",
+        }),
       });
       const newHistoryId: string | undefined = runData?.historyId;
       if (!newHistoryId) throw new Error("재점검 historyId 누락");
@@ -1784,14 +2055,21 @@ export function SecurityDashboard() {
                     <span>상세 검사 결과</span>
                     <span className={dividerTone}>({filteredVulnerabilities.length}개 항목)</span>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      onClick={() => setIsRemediationOpen(true)}
-                      disabled={!historyId || remediationItems.length === 0}
-                      className={`px-3 py-1 rounded border border-orange-900/50 bg-orange-500/10 text-orange-500 flex items-center gap-1 text-xs transition-colors disabled:opacity-50`}
-                    >
-                      조치하기
-                    </button>
+	                  <div className="flex items-center gap-2">
+	                    <button
+	                      type="button"
+	                      onClick={handleToggleExecutionMode}
+	                      className={`px-3 py-1 rounded border text-xs transition-colors ${executionModeAccentClass}`}
+	                    >
+	                      {executionModeLabel(executionMode)}
+	                    </button>
+	                    <button
+	                      onClick={() => setIsRemediationOpen(true)}
+	                      disabled={!historyId || remediationItems.length === 0}
+	                      className={`px-3 py-1 rounded border flex items-center gap-1 text-xs transition-colors disabled:opacity-50 ${executionModeAccentClass}`}
+	                    >
+	                      조치하기
+	                    </button>
                     <button
                       onClick={downloadXLSX}
                       className={`px-3 py-1 rounded border flex items-center gap-1 text-xs transition-colors ${
@@ -1811,6 +2089,70 @@ export function SecurityDashboard() {
                   이력: <span className={textPrimary}>{historyId || "-"}</span>
                 </div>
 
+                <div className={`mb-3 rounded border ${borderColor} ${isDarkMode ? "bg-zinc-950/40" : "bg-slate-50"} p-2`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className={`text-[11px] ${textSecondary}`}>최근 조치 세션</div>
+                    {recentActionLoading ? <Loader2 className="size-3 animate-spin" /> : null}
+                  </div>
+
+                  {recentAction ? (
+                    <>
+                      <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px]">
+                        <span className={`inline-flex items-center rounded-full border px-2 py-0.5 ${getActionSessionStatusClass(recentAction.status, isDarkMode)}`}>
+                          {getActionSessionStatusLabel(recentAction.status)}
+                        </span>
+                        <span className={textSecondary}>ID</span>
+                        <span className={`${textPrimary} font-mono`}>{recentAction.historyId}</span>
+                        <span className={dividerTone}>|</span>
+                        <span className={textSecondary}>완료</span>
+                        <span className={textPrimary}>
+                          {recentAction.completedCount}/{recentAction.targetCount}
+                        </span>
+                        <span className={dividerTone}>|</span>
+                        <span className="text-green-500">성공 {recentAction.successCount}</span>
+                        <span className="text-red-500">실패 {recentAction.failedCount}</span>
+                        <span className="text-yellow-500">롤백 {recentAction.rollbackCount}</span>
+                      </div>
+                      {recentAction.rollbackReason ? (
+                        <div className={`mt-1 text-[11px] ${isDarkMode ? "text-yellow-300" : "text-amber-700"}`}>
+                          {recentAction.rollbackReason}
+                        </div>
+                      ) : null}
+                      <div className="mt-2 flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={handleOpenRecentActionResult}
+                          disabled={recentActionDetailLoading}
+                          className={`px-2 py-1 rounded border text-xs transition-colors ${borderColor} ${cardBg} ${hoverBg} ${textPrimary} disabled:opacity-50`}
+                        >
+                          {recentActionDetailLoading ? "조회 중..." : "결과 보기"}
+                        </button>
+	                        <button
+	                          type="button"
+	                          onClick={handleRunRecentRecheck}
+	                          disabled={recentRecheckRunning || recentAction.requestedCodes.length === 0}
+	                          className={`px-2 py-1 rounded border text-xs transition-colors disabled:opacity-50 ${executionModeAccentClass}`}
+	                        >
+	                          {recentRecheckRunning ? "재점검 실행 중..." : "부분 재점검"}
+	                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setRollbackConfirmOpen(true)}
+                          disabled={rollbackRunning || !recentAction.rollbackReady}
+                          title={!recentAction.rollbackReady ? (recentAction.rollbackReason || "롤백 불가") : undefined}
+                          className={`px-2 py-1 rounded border text-xs transition-colors border-red-900/50 bg-red-500/10 text-red-400 disabled:opacity-50`}
+                        >
+                          {rollbackRunning ? "롤백 실행 중..." : "롤백 실행"}
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <div className={`mt-1 text-[11px] ${recentActionError ? "text-red-500" : textSecondary}`}>
+                      {recentActionError ?? "최근 조치 세션이 없습니다."}
+                    </div>
+                  )}
+                </div>
+
                 {/* Search and Filters */}
                 <div className="space-y-2">
                   <div className="relative">
@@ -1823,41 +2165,43 @@ export function SecurityDashboard() {
                     />
                   </div>
 
-                  <div className="flex items-center justify-between gap-3 text-xs">
-                    <div className="flex items-center gap-2">
-                      <select
-                        value={categoryFilter}
-                        onChange={(e) => setCategoryFilter(e.target.value)}
-                        className={`px-2 py-1 rounded border ${borderColor} ${cardBg} ${textPrimary}`}
-                      >
-                        {categories.map(cat => (
-                          <option key={cat} value={cat}>{cat}</option>
-                        ))}
-                      </select>
+	                  <div className="flex items-center justify-between gap-3 text-xs">
+	                    <div className="flex items-center gap-2">
+	                      <div className="flex items-center gap-1">
+	                        <span className={`${textSecondary} whitespace-nowrap`}>카테고리</span>
+	                        <select
+	                          value={categoryFilter}
+	                          onChange={(e) => setCategoryFilter(e.target.value)}
+	                          className={`px-2 py-1 rounded border ${borderColor} ${cardBg} ${textPrimary}`}
+	                        >
+	                          {categories.map(cat => (
+	                            <option key={cat} value={cat}>{cat === "전체" ? "전체 카테고리" : cat}</option>
+	                          ))}
+	                        </select>
+	                      </div>
 
-                      <select
-                        value={statusFilter}
-                        onChange={(e) => setStatusFilter(e.target.value as Status | "전체")}
-                        className={`px-2 py-1 rounded border ${borderColor} ${cardBg} ${textPrimary}`}
-                      >
-                        {statuses.map(status => (
-                          <option key={status} value={status}>
-                            {status === "수동 확인 필요" ? "수동 확인" : status}
-                          </option>
-                        ))}
-                      </select>
+	                      <select
+	                        value={statusFilter}
+	                        onChange={(e) => setStatusFilter(e.target.value as Status | "전체")}
+	                        className={`px-2 py-1 rounded border ${borderColor} ${cardBg} ${textPrimary}`}
+	                      >
+	                        {statuses.map(status => (
+	                          <option key={status} value={status}>
+	                            {status === "전체" ? "전체 상태" : status === "수동 확인 필요" ? "수동 확인" : status}
+	                          </option>
+	                        ))}
+	                      </select>
 
-                      <select
-                        value={severityFilter}
-                        onChange={(e) => setSeverityFilter(e.target.value as Severity | "전체")}
-                        className={`px-2 py-1 rounded border ${borderColor} ${cardBg} ${textPrimary}`}
-                      >
-                        <option value="전체">전체 심각도</option>
-                        <option value="critical">긴급</option>
-                        <option value="high">높음</option>
-                        <option value="medium">보통</option>
-                        <option value="low">낮음</option>
-                      </select>
+	                      <select
+	                        value={severityFilter}
+	                        onChange={(e) => setSeverityFilter(e.target.value as SeverityFilter)}
+	                        className={`px-2 py-1 rounded border ${borderColor} ${cardBg} ${textPrimary}`}
+	                      >
+	                        <option value="전체">전체 심각도</option>
+	                        <option value="high">높음</option>
+	                        <option value="medium">보통</option>
+	                        <option value="low">낮음</option>
+	                      </select>
 
                       {(categoryFilter !== "전체" || statusFilter !== "전체" || severityFilter !== "전체" || searchQuery) && (
                         <button
@@ -2100,13 +2444,6 @@ export function SecurityDashboard() {
                   </div>
                 </div>
 
-                <div>
-                  <div className={`text-xs ${textSecondary} mb-1`}>점검 명령어</div>
-                  <div className={`text-xs text-orange-500 p-2 rounded border ${borderColor} ${cardBg} font-mono`}>
-                    $ {selectedVuln.inspectionCode}
-                  </div>
-                </div>
-
                 <div className={`text-xs ${textSecondary}`}>
                   발견일: {selectedVuln.discoveredDate}
                 </div>
@@ -2143,13 +2480,13 @@ export function SecurityDashboard() {
             </AlertDialogDescription>
           </AlertDialogHeader>
 
-          <div className="text-xs space-y-2">
-            <div>
-              <span className="text-cyan-400">재점검 대상 {postActionRecheckCodes.length}개</span>
-              {postActionRecheckCodes.length > 0 ? (
-                <div className="mt-1 break-all">{postActionRecheckCodes.join(", ")}</div>
-              ) : null}
-            </div>
+	          <div className="text-xs space-y-2">
+	            <div>
+	              <span className={executionMode === "availability" ? "text-emerald-400" : "text-cyan-400"}>재점검 대상 {postActionRecheckCodes.length}개</span>
+	              {postActionRecheckCodes.length > 0 ? (
+	                <div className="mt-1 break-all">{postActionRecheckCodes.join(", ")}</div>
+	              ) : null}
+	            </div>
             <div>
               <span className="text-green-500">완료 항목 {postActionDoneCodes.length}개</span>
               {postActionDoneCodes.length > 0 ? (
@@ -2176,9 +2513,110 @@ export function SecurityDashboard() {
             >
               나중에
             </Button>
-            <Button type="button" onClick={handleRunRecheck} disabled={recheckRunning}>
-              {recheckRunning ? <Loader2 className="size-4 animate-spin" /> : null}
-              {recheckRunning ? "재점검 실행 중..." : "지금 재점검"}
+	            <Button type="button" onClick={handleRunRecheck} disabled={recheckRunning} className={executionModeAccentClass}>
+	              {recheckRunning ? <Loader2 className="size-4 animate-spin" /> : null}
+	              {recheckRunning ? "재점검 실행 중..." : "지금 재점검"}
+	            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <Dialog open={recentActionDetailOpen} onOpenChange={setRecentActionDetailOpen}>
+        <DialogContent className={`w-[92vw] max-w-5xl ${cardBg} ${borderColor} ${textPrimary}`}>
+          <DialogHeader>
+            <DialogTitle className="text-sm">최근 조치 세션 결과</DialogTitle>
+            <DialogDescription className="text-xs">
+              {recentActionDetail?.historyId ?? recentAction?.historyId ?? "-"}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 text-xs">
+            <div className={`${textSecondary}`}>
+              상태: <span className={textPrimary}>{getActionSessionStatusLabel(recentActionDetail?.status ?? "")}</span>
+              <span className={dividerTone}> | </span>
+              진행률: <span className={textPrimary}>{recentActionDetail?.progress.current ?? 0}/{recentActionDetail?.progress.total ?? 0}</span>
+              <span className={dividerTone}> | </span>
+              성공 <span className="text-green-500">{recentActionDetailSuccessCount}</span>
+              <span className={dividerTone}> / </span>
+              실패 <span className="text-red-500">{recentActionDetailFailedCount}</span>
+              <span className={dividerTone}> / </span>
+              롤백 <span className="text-yellow-500">{recentActionDetailRollbackCount}</span>
+            </div>
+            <div className={`max-h-[58vh] overflow-auto rounded border ${borderColor} ${isDarkMode ? "bg-zinc-950/40" : "bg-slate-50"}`}>
+              <table className="w-full text-xs table-fixed">
+                <thead className={`sticky top-0 ${tableHeadBg}`}>
+                  <tr className={`border-b ${borderColor} ${textSecondary}`}>
+                    <th className="py-2 px-2 text-left font-normal w-24 whitespace-nowrap">코드</th>
+                    <th className="py-2 px-2 text-left font-normal w-28 whitespace-nowrap">상태</th>
+                    <th className="py-2 px-2 text-left font-normal">상세</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {recentActionDetailResults.map((item, idx) => (
+                    <tr key={`${item?.CHECK_CODE ?? "unknown"}-${idx}`} className={`border-b ${borderColor}`}>
+                      <td className={`py-2 px-2 ${textPrimary} whitespace-nowrap`}>{item?.CHECK_CODE ?? "-"}</td>
+                      <td className="py-2 px-2 whitespace-nowrap">
+                        <span
+                          className={
+                            String(item?.ACTION_STATUS ?? "").trim() === "롤백완료"
+                              ? "text-yellow-500"
+                              : isActionSuccess(String(item?.ACTION_STATUS ?? ""))
+                                ? "text-green-500"
+                                : "text-red-500"
+                          }
+                        >
+                          {item?.ACTION_STATUS ?? "-"}
+                        </span>
+                      </td>
+                      <td className={`py-2 px-2 ${textSecondary} break-words`}>{item?.CURRENT_STATE ?? "-"}</td>
+                    </tr>
+                  ))}
+                  {recentActionDetailResults.length === 0 ? (
+                    <tr>
+                      <td colSpan={3} className={`py-6 text-center ${textSecondary}`}>
+                        결과 데이터가 없습니다.
+                      </td>
+                    </tr>
+                  ) : null}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog open={rollbackConfirmOpen} onOpenChange={setRollbackConfirmOpen}>
+        <AlertDialogContent className={`${cardBg} ${borderColor} ${textPrimary}`}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>롤백을 실행하시겠습니까?</AlertDialogTitle>
+            <AlertDialogDescription>
+              최근 조치 세션을 대상으로 롤백을 요청합니다.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="text-xs space-y-1">
+            <div>
+              대상 서버: <span className={textPrimary}>{recentAction?.serverName ?? resolveServerName()}</span>
+            </div>
+            <div>
+              조치 이력: <span className={`${textPrimary} font-mono`}>{recentAction?.historyId ?? "-"}</span>
+            </div>
+          </div>
+          <AlertDialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setRollbackConfirmOpen(false)}
+              disabled={rollbackRunning}
+            >
+              취소
+            </Button>
+            <Button
+              type="button"
+              onClick={handleRunRollback}
+              disabled={rollbackRunning || !recentAction || !recentAction.rollbackReady}
+              className="bg-red-600 hover:bg-red-700 text-white"
+            >
+              {rollbackRunning ? <Loader2 className="size-4 animate-spin" /> : null}
+              {rollbackRunning ? "롤백 요청 중..." : "롤백 실행"}
             </Button>
           </AlertDialogFooter>
         </AlertDialogContent>

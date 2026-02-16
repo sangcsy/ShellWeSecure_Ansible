@@ -3,15 +3,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ScanHomePage } from "./ScanHomePage";
 import { apiJson, clearAuthToken } from "./lib/api-client";
+import { useServerCatalog } from "./hooks/use-server-catalog";
+import {
+  executionModeLabel,
+  getExecutionMode,
+  setExecutionMode,
+  toggleExecutionMode,
+  type ExecutionMode,
+} from "./lib/execution-mode";
 
 type ScanStatus = "완료" | "진행중" | "실패";
-
-type Server = {
-  id: string;
-  name: string;
-  ip: string;
-  os: string;
-};
 
 type ScanHistoryItem = {
   historyId: string;
@@ -29,19 +30,10 @@ type ScanHistoryItem = {
   };
 };
 
-
-const SERVERS: Server[] = [
-  { id: "rocky9-server1",  name: "rocky9-server1",  ip: "192.168.1.101", os: "Rocky9" },
-  { id: "rocky9-server2",  name: "rocky9-server2",  ip: "192.168.1.102", os: "Rocky9" },
-  { id: "rocky10-server1", name: "rocky10-server1", ip: "192.168.1.201", os: "Rocky10" },
-  { id: "rocky10-server2", name: "rocky10-server2", ip: "192.168.1.202", os: "Rocky10" },
-  { id: "ubuntu24-server1",name: "ubuntu24-server1",ip: "192.168.1.301", os: "Ubuntu24" },
-  { id: "ubuntu24-server2",name: "ubuntu24-server2",ip: "192.168.1.302", os: "Ubuntu24" },
-];
-
-
 export default function ScanHomeContainer() {
+  const { servers } = useServerCatalog();
   const [histories, setHistories] = useState<ScanHistoryItem[]>([]);
+  const [executionMode, setExecutionModeState] = useState<ExecutionMode>(() => getExecutionMode());
   const navigate = useNavigate();
   const onLogout = useCallback(() => {
     clearAuthToken();
@@ -101,40 +93,46 @@ export default function ScanHomeContainer() {
 
 
   const runDiagnosis = useCallback(async (serverName: string) => {
-    const url = `/api/v1/diagnostics/run?server_name=${encodeURIComponent(serverName)}`;
+    const url = `/api/v1/diagnostics/run?server_name=${encodeURIComponent(serverName)}&execution_mode=${encodeURIComponent(executionMode)}`;
 
     return apiJson<{ status: string; historyId: string; serverName: string }>(url, {
       method: "POST",
     });
-  }, []);
+  }, [executionMode]);
 
 
   const onScanServer = useCallback(
     async (serverIdOrName: string) => {
       const server =
-        SERVERS.find((s) => s.id === serverIdOrName) ||   // 기존 server-01
-        SERVERS.find((s) => s.name === serverIdOrName) || // rocky9-server1 같은 name
-        SERVERS.find((s) => s.id === `server-${serverIdOrName}`); // 혹시 변형 대비(선택)
+        servers.find((s) => s.id === serverIdOrName) ||
+        servers.find((s) => s.name === serverIdOrName) ||
+        servers.find((s) => s.id === `server-${serverIdOrName}`);
+      const resolvedServerName = server?.name ?? serverIdOrName;
 
-      if (!server) {
-        throw new Error(`서버를 찾을 수 없습니다: ${serverIdOrName}`);
-      }
-
-      await runDiagnosis(server.name);
-      toast.success(`진단 시작: ${server.name}`);
+      await runDiagnosis(resolvedServerName);
+      toast.success(`진단 시작: ${resolvedServerName}`, { description: `실행 모드: ${executionModeLabel(executionMode)}` });
       await loadHome({ silent: true });
     },
-    [runDiagnosis, loadHome]
+    [servers, runDiagnosis, loadHome, executionMode]
   );
 
 
 
   const onScanAll = useCallback(async () => {
-    await apiJson("/api/v1/diagnostics/run/all", { method: "POST" });
+    await apiJson(`/api/v1/diagnostics/run/all?execution_mode=${encodeURIComponent(executionMode)}`, { method: "POST" });
 
-    toast.success("전체 서버 진단 시작");
+    toast.success("전체 서버 진단 시작", { description: `실행 모드: ${executionModeLabel(executionMode)}` });
     await loadHome({ silent: true }); // 시작된 이력들 바로 보이게 1번만
-  }, [loadHome]);
+  }, [loadHome, executionMode]);
+
+  const onToggleExecutionMode = useCallback(() => {
+    setExecutionModeState((prev) => {
+      const next = toggleExecutionMode(prev);
+      setExecutionMode(next);
+      toast.info(`실행 모드 변경: ${executionModeLabel(next)}`);
+      return next;
+    });
+  }, []);
 
 
 
@@ -143,7 +141,7 @@ export default function ScanHomeContainer() {
 
   return (
     <ScanHomePage
-      servers={SERVERS}
+      servers={servers}
       histories={histories}
       historyLoading={historyLoading}
       historyError={historyError}
@@ -151,6 +149,8 @@ export default function ScanHomeContainer() {
       onScanServer={onScanServer}
       onScanAll={onScanAll}
       onOpenHistory={onOpenHistory}
+      executionMode={executionMode}
+      onToggleExecutionMode={onToggleExecutionMode}
     />
   );
 }

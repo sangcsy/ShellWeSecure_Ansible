@@ -5,7 +5,7 @@
 # 항목명: 안전한 비밀번호 암호화 알고리즘 사용
 # 점검 내용:
 #   1) /etc/shadow 의 해시 접두어로 실제 사용 알고리즘 확인
-#   2) (참고) /etc/login.defs 의 ENCRYPT_METHOD 설정값 확인
+#   2) /etc/login.defs 의 ENCRYPT_METHOD(기본 암호 알고리즘) 설정값 확인
 # 판단 기준(가이드):
 #   양호 : SHA-2 이상 알고리즘 사용(SHA-256=$5, SHA-512=$6, yescrypt=$y)
 #   취약 : 취약한 알고리즘 사용(MD5=$1 등)
@@ -71,11 +71,24 @@ VULN_COUNT=$((${#MD5_ACCOUNTS[@]} + ${#DES_ACCOUNTS[@]}))
 UNKNOWN_COUNT=${#UNKNOWN_ACCOUNTS[@]}
 SAFE_COUNT=$((${#SHA256_ACCOUNTS[@]} + ${#SHA512_ACCOUNTS[@]} + ${#YESCRYPT_ACCOUNTS[@]}))
 
-# (참고) 정책 설정 확인: ENCRYPT_METHOD
+# 정책 설정 확인: ENCRYPT_METHOD (기본 암호 알고리즘)
 ENCRYPT_METHOD=""
+ENCRYPT_METHOD_NORM=""
+ENCRYPT_METHOD_SAFE=false
+ENCRYPT_METHOD_WEAK=false
 if [[ -r "$LOGIN_DEFS" ]]; then
   ENCRYPT_METHOD="$(awk '!/^[[:space:]]*#/ && $1=="ENCRYPT_METHOD"{print $2; exit}' "$LOGIN_DEFS" 2>/dev/null)"
+  ENCRYPT_METHOD_NORM="$(echo "$ENCRYPT_METHOD" | tr '[:lower:]' '[:upper:]')"
 fi
+
+case "$ENCRYPT_METHOD_NORM" in
+  SHA256|SHA512|YESCRYPT)
+    ENCRYPT_METHOD_SAFE=true
+    ;;
+  MD5|DES|CRYPT|BIGCRYPT|BLOWFISH)
+    ENCRYPT_METHOD_WEAK=true
+    ;;
+esac
 
 # 최종 판정(가이드 준수: 취약 알고리즘 사용 시 취약, 식별 불가 시 수동 확인)
 if [[ "$VULN_COUNT" -gt 0 ]]; then
@@ -90,9 +103,17 @@ if [[ "$VULN_COUNT" -gt 0 ]]; then
   fi
   current_state="취약한 암호화 알고리즘 사용 계정 존재: ${msg} (정책 변경 후 해당 계정 비밀번호 재설정 필요, ENCRYPT_METHOD=${ENCRYPT_METHOD:-미설정})"
 
+elif [[ "$ENCRYPT_METHOD_WEAK" == true ]]; then
+  status="취약"
+  current_state="기본 암호화 알고리즘이 취약함: ENCRYPT_METHOD=${ENCRYPT_METHOD} (계정 해시는 현재 안전해도 신규/변경 비밀번호에 취약 알고리즘이 적용될 수 있음)"
+
 elif [[ "$UNKNOWN_COUNT" -gt 0 ]]; then
   status="수동 확인 필요"
   current_state="암호화 알고리즘 식별 불가 계정 존재: $(IFS=', '; echo "${UNKNOWN_ACCOUNTS[*]}") (외부 인증/커스텀 해시 여부 확인, ENCRYPT_METHOD=${ENCRYPT_METHOD:-미설정})"
+
+elif [[ -n "$ENCRYPT_METHOD" && "$ENCRYPT_METHOD_SAFE" != true ]]; then
+  status="수동 확인 필요"
+  current_state="ENCRYPT_METHOD=${ENCRYPT_METHOD} (미확인 알고리즘). 기본 암호 알고리즘 정책 확인 필요"
 
 else
   status="양호"

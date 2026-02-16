@@ -67,8 +67,6 @@ new_owner="$(stat -c '%U' "$TARGET" 2>/dev/null)"
 new_perm="$(stat -c '%a' "$TARGET" 2>/dev/null)"
 
 if [[ "$new_owner" == "$REQUIRED_OWNER" && "$new_perm" == "$REQUIRED_PERM" ]]; then
-  # 조치 완료 후 백업 파일 정리
-  rm -f "$BACKUP_FILE" 2>/dev/null
   printf "%s\n%s\n" "조치완료" "/etc/hosts owner=${new_owner}, perm=${new_perm} (이전: owner=${owner}, perm=${perm})"
   exit 0
 fi

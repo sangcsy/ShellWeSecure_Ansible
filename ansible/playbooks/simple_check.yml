@@ -4,9 +4,9 @@
   gather_facts: no  # 👈 [핵심 1] 자동으로 팩트 수집하지 않음 (여기서 에러나면 rescue 못 감)
   
   vars:
-    api_host: "http://127.0.0.1:8000" # 실제 환경에 맞게
     check_list: "{{ target_codes.split(',') if target_codes is defined else all_checks }}"
     local_script_dir: "{{ playbook_dir }}/../../scripts" # OS 정보 없으니 경로 주의 필요
+    callback_timestamp: "{{ lookup('pipe', 'date -u +%Y-%m-%dT%H:%M:%SZ') }}"
     
     # 초기값 설정
     scan_status: "RUNNING"
@@ -35,9 +35,13 @@
         # -------------------------------------------------------
         # [단계 2] 팩트 수집 (이제 연결된 게 확실하니 정보 수집)
         # -------------------------------------------------------
-        - name: 3. 시스템 정보 수집 (Gather Facts)
+        - name: 3. 시스템 정보 최소 수집 (성능 최적화)
           setup:
-          register: setup_result
+            gather_subset:
+              - min
+            filter:
+              - ansible_distribution
+              - ansible_distribution_major_version
 
         - name: 4. OS 정보 변수 할당
           set_fact:
@@ -98,7 +102,7 @@
               HOSTNAME: "{{ inventory_hostname }}"
               OS_TYPE: "{{ os_type }}"
               OS_VERSION: "{{ os_version }}"
-              TIMESTAMP: "{{ ansible_date_time.iso8601 | default(ansible_date_time.date | default('Unknown')) }}"
+              TIMESTAMP: "{{ callback_timestamp }}"
               CHECK_COUNT: "{{ results | length }}"
               RESULTS: "{{ results }}"
               ERROR_MSG: "{{ error_message | default('') }}" # 에러 메시지도 같이 보내면 좋음

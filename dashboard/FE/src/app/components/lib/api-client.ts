@@ -19,17 +19,21 @@ export const isAuthenticated = () => !!getAuthToken().trim();
 
 export async function apiJson<T>(url: string, init?: RequestInit): Promise<T> {
   const token = getAuthToken();
+  const initHeaders =
+    init?.headers instanceof Headers
+      ? Object.fromEntries(init.headers.entries())
+      : (init?.headers as Record<string, string> | undefined);
   const mergedHeaders: Record<string, string> = {
     accept: "application/json",
-    ...(init?.headers as Record<string, string> | undefined),
+    ...(initHeaders ?? {}),
   };
   if (token && !mergedHeaders.authorization) {
     mergedHeaders.authorization = `Bearer ${token}`;
   }
 
   const res = await fetch(url, {
-    headers: mergedHeaders,
     ...init,
+    headers: mergedHeaders,
   });
 
   if (res.status === 401 && !url.includes("/api/v1/auth/login")) {

@@ -110,8 +110,6 @@ fi
 new_tmout="$(extract_last_tmout "$TARGET")"
 
 if [[ -n "$new_tmout" && "$new_tmout" -gt 0 && "$new_tmout" -le 600 ]]; then
-  # 조치 완료 후 백업 파일 정리
-  rm -f "$BACKUP_FILE" 2>/dev/null
   printf "%s\n%s\n" "조치완료" "TMOUT=${new_tmout} 설정 완료 (이전: ${current_tmout:-미설정})"
   exit 0
 fi
