@@ -301,6 +301,12 @@ def run_action_rollback(req: ActionRollbackRequest):
     if str(status_data.status).upper() == "RUNNING":
         raise HTTPException(status_code=409, detail="진행중인 조치 세션은 롤백할 수 없습니다.")
 
+    action_execution_mode = str(record.get("execution_mode") or "normal").strip().lower()
+    if action_execution_mode not in {"normal", "availability"}:
+        action_execution_mode = "normal"
+    if action_execution_mode == "availability":
+        raise HTTPException(status_code=422, detail="가용성 모드 조치 이력은 현재 롤백을 지원하지 않습니다.")
+
     server_name = req.server_name or record.get("server_name") or status_data.serverName
     if not server_name:
         raise HTTPException(status_code=422, detail="serverName could not be resolved")
@@ -311,23 +317,34 @@ def run_action_rollback(req: ActionRollbackRequest):
             detail=f"서버 '{server_name}'을(를) 찾을 수 없습니다.\n대상 서버: {servers}"
         )
 
-    requested_codes = record.get("requested_codes") or []
-    if not requested_codes:
-        requested_codes = [
-            r.get("CHECK_CODE")
-            for r in (status_data.results or [])
-            if isinstance(r, dict) and r.get("CHECK_CODE")
-        ]
-    requested_codes = [str(c).strip() for c in requested_codes if str(c).strip()]
-    if not requested_codes:
-        raise HTTPException(status_code=422, detail="롤백 대상 코드가 없습니다.")
+    requested_codes = [str(c).strip() for c in (record.get("requested_codes") or []) if str(c).strip()]
+    changed_codes = [
+        str(r.get("CHECK_CODE") or "").strip()
+        for r in (status_data.results or [])
+        if isinstance(r, dict)
+        and str(r.get("ACTION_STATUS") or "").strip() == "조치완료"
+        and str(r.get("CHECK_CODE") or "").strip()
+    ]
+    changed_codes_dedup = list(dict.fromkeys(changed_codes))
+    changed_set = set(changed_codes_dedup)
+
+    if requested_codes:
+        rollback_codes = [c for c in requested_codes if c in changed_set]
+        if rollback_codes:
+            rollback_set = set(rollback_codes)
+            rollback_codes += [c for c in changed_codes_dedup if c not in rollback_set]
+    else:
+        rollback_codes = changed_codes_dedup
+
+    if not rollback_codes:
+        raise HTTPException(status_code=422, detail="롤백 대상 코드가 없습니다. (조치완료 항목 없음)")
 
     rollback_history_id = run_action(
         server_name=server_name,
-        action_codes=requested_codes,
+        action_codes=rollback_codes,
         mode="rollback",
         rollback_history_id=action_history_id,
-        execution_mode="normal",
+        execution_mode=action_execution_mode,
     )
 
     return ActionRollbackResponse(
