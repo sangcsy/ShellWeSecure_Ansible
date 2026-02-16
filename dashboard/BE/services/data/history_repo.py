@@ -267,6 +267,20 @@ class HistoryRepository:
                 "critical": critical
             }
 
+        # 점검 중 임계치 초과로 긴급 중단된 경우 홈/히스토리 표시명을 명시적으로 변경
+        if job_type == JobType.SCAN and result_data and "RESULTS" in result_data:
+            results = result_data.get("RESULTS", [])
+            overloaded_during_scan = any(
+                isinstance(item, dict)
+                and str(item.get("STATUS", "")).strip().upper() == "SKIPPED"
+                and "점검 중 시스템 부하 임계치 초과" in str(item.get("CURRENT_STATE", "")).strip()
+                for item in results
+            )
+            if overloaded_during_scan:
+                server_name = str(target_item.get("server_name", "")).strip() or str(target_item.get("display_name", "")).strip()
+                if server_name:
+                    target_item["display_name"] = f"{server_name} [점검 중 시스템 부하 임계치 초과]"
+
         self._save_json(index_file, index_data)
 
     def update_only_status(self, history_id: str, job_type: JobType, status: str):

@@ -54,8 +54,64 @@
         results: "{{ results + [ {
           'CHECK_CODE': code,
           'STATUS': 'SKIPPED',
-          'CURRENT_STATE': 'Target server overloaded - check skipped for availability protection'
+          'CURRENT_STATE': '점검 중 시스템 부하 임계치 초과'
         } ] }}"
+      when: >
+        pre_cpu | float > max_cpu_threshold | float or
+        pre_mem | float > max_memory_threshold | float or
+        pre_load | float > max_load_average | float
+
+    - name: "[긴급 중단] Dashboard 콜백 즉시 전송"
+      uri:
+        url: "{{ api_url }}"
+        method: POST
+        body_format: json
+        body:
+          STATUS: "FAIL"
+          HOSTNAME: "{{ inventory_hostname }}"
+          OS_TYPE: "{{ os_type }}"
+          OS_VERSION: "{{ os_version }}"
+          TIMESTAMP: "{{ run_timestamp }}"
+          CHECK_COUNT: "{{ results | length }}"
+          RESULTS: "{{ results }}"
+        status_code: 200
+      delegate_to: localhost
+      become: no
+      ignore_errors: yes
+      when:
+        - api_url is defined
+        - pre_cpu | float > max_cpu_threshold | float or
+          pre_mem | float > max_memory_threshold | float or
+          pre_load | float > max_load_average | float
+
+    - name: "[긴급 중단] Slack 즉시 알림 전송"
+      uri:
+        url: "{{ slack_webhook_url }}"
+        method: POST
+        body_format: json
+        body:
+          text: |
+            *OT 보안 점검 긴급 중단!*
+
+            *대상 서버:* {{ inventory_hostname }}
+            *원인:* 점검 중 시스템 부하 임계치 초과
+
+            *점검 중단 시점:*
+            - 완료된 점검: {{ results | selectattr('STATUS', 'ne', 'SKIPPED') | list | length }}개
+            - 스킵된 점검: {{ results | selectattr('STATUS', 'equalto', 'SKIPPED') | list | length }}개
+            - 중단된 점검: {{ code }}
+        status_code: 200
+      delegate_to: localhost
+      become: no
+      ignore_errors: yes
+      when:
+        - enable_slack_notification
+        - pre_cpu | float > max_cpu_threshold | float or
+          pre_mem | float > max_memory_threshold | float or
+          pre_load | float > max_load_average | float
+
+    - name: "[긴급 중단] 대상 서버 점검 즉시 종료"
+      meta: end_host
       when: >
         pre_cpu | float > max_cpu_threshold | float or
         pre_mem | float > max_memory_threshold | float or
