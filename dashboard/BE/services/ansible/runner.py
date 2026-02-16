@@ -1,9 +1,10 @@
 import os
 import sys
 import subprocess
+import re
 import yaml
 from pathlib import Path
-from typing import List, Optional
+from typing import Dict, List, Optional
 from dotenv import load_dotenv
 
 CURRENT_FILE_PATH = Path(__file__).resolve()
@@ -17,6 +18,7 @@ from models.schemas import JobType
 
 load_dotenv(dotenv_path=settings.DOTENV_PATH)
 history_repo = HistoryRepository()
+ENV_LOOKUP_PATTERN = re.compile(r"\{\{\s*lookup\(\s*['\"]env['\"]\s*,\s*['\"]([^'\"]+)['\"]\s*\)\s*\}\}")
 
 
 def _normalize_execution_mode(execution_mode: Optional[str]) -> str:
@@ -163,31 +165,78 @@ def run_action(
 # --------------------------------------------------
 # 유틸리티: 서버 목록 가져오기
 # --------------------------------------------------
-def get_server_list() -> List[str]:
-    """인벤토리 파일에서 서버 목록을 정확하게 추출 (PyYAML 사용)"""
+def _resolve_inventory_host(value: object) -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    match = ENV_LOOKUP_PATTERN.fullmatch(raw)
+    if not match:
+        return raw
+    env_key = match.group(1)
+    return os.getenv(env_key, "").strip()
+
+
+def _format_os_label(group_name: str) -> str:
+    key = (group_name or "").strip()
+    if not key:
+        return ""
+    return key[0].upper() + key[1:]
+
+
+def get_server_inventory() -> List[Dict[str, str]]:
+    """
+    인벤토리 파일에서 서버 목록과 표시용 정보(IP/OS)를 추출한다.
+    """
     if not settings.INVENTORY_PATH.exists():
         return []
 
-    servers = set()
+    servers_by_name: Dict[str, Dict[str, str]] = {}
     try:
         with open(settings.INVENTORY_PATH, "r", encoding="utf-8") as f:
             data = yaml.safe_load(f)
 
-        def extract_hosts(node):
+        def extract_hosts(node: object, group_hint: str = "") -> None:
             if isinstance(node, dict):
-                if 'hosts' in node:
-                    for host_name in node['hosts'].keys():
-                        servers.add(host_name)
+                hosts = node.get("hosts")
+                if isinstance(hosts, dict):
+                    for host_name, host_vars in hosts.items():
+                        vars_dict = host_vars if isinstance(host_vars, dict) else {}
+                        resolved_ip = _resolve_inventory_host(vars_dict.get("ansible_host"))
+                        os_label = _format_os_label(group_hint)
+
+                        current = servers_by_name.get(host_name, {
+                            "id": host_name,
+                            "name": host_name,
+                            "ip": "",
+                            "os": "",
+                        })
+                        if resolved_ip:
+                            current["ip"] = resolved_ip
+                        if os_label:
+                            current["os"] = os_label
+                        servers_by_name[host_name] = current
+
+                children = node.get("children")
+                if isinstance(children, dict):
+                    for child_name, child_value in children.items():
+                        extract_hosts(child_value, group_hint=child_name or group_hint)
+
                 for key, value in node.items():
-                    if key != 'vars':
-                        extract_hosts(value)
+                    if key in {"vars", "hosts", "children"}:
+                        continue
+                    extract_hosts(value, group_hint=key or group_hint)
 
         if data:
             extract_hosts(data)
     except Exception as e:
         print(f"⚠️ [Runner] 인벤토리 파싱 실패: {e}")
 
-    return sorted(list(servers))
+    return [servers_by_name[name] for name in sorted(servers_by_name.keys())]
+
+
+def get_server_list() -> List[str]:
+    """인벤토리 파일에서 서버 목록을 추출한다."""
+    return [item["name"] for item in get_server_inventory()]
 
 if __name__ == "__main__":
     print(get_server_list())

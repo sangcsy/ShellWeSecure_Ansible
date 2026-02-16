@@ -18,7 +18,8 @@ from models.schemas import (
 from services.ansible.runner import (
     run_scan,
     run_action,
-    get_server_list
+    get_server_list,
+    get_server_inventory,
 )
 from services.data.history_repo import HistoryRepository
 from services.data.action_repo import ActionRepository
@@ -114,6 +115,14 @@ def run_all_diagnostics(execution_mode: Optional[str] = Query(default=None)):
         "targets": servers,
         "history_ids": tasks
     }
+
+
+@router.get("/servers", dependencies=[Depends(get_current_user)])
+def get_servers():
+    """
+    인벤토리 기준 서버 목록(이름/IP/OS) 반환
+    """
+    return get_server_inventory()
 
 
 @router.post("/action/run", dependencies=[Depends(get_current_user)])

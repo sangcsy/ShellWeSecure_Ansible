@@ -37,6 +37,7 @@ import { RemediationModal, type RemediationState } from "./RemediationModal";
 import { getDashboardTheme } from "./ui/dashboard-theme";
 import { useThemeMode } from "./ui/theme-mode";
 import { useDashboardData } from "./hooks/use-dashboard-data";
+import { useServerCatalog } from "./hooks/use-server-catalog";
 import { apiJson, clearAuthToken } from "./lib/api-client";
 import {
   executionModeLabel,
@@ -459,7 +460,7 @@ export function SecurityDashboard() {
   const [categoryFilter, setCategoryFilter] = useState<string>("전체");
   const [statusFilter, setStatusFilter] = useState<Status | "전체">("전체");
   const [severityFilter, setSeverityFilter] = useState<SeverityFilter>("전체");
-  const [selectedServer, setSelectedServer] = useState<string>("rocky9-server1");
+  const [selectedServer, setSelectedServer] = useState<string>("");
   const [executionMode, setExecutionModeState] = useState<ExecutionMode>(() => getExecutionMode());
   const [isRemediationOpen, setIsRemediationOpen] = useState(false);
   const [remStateByCode, setRemStateByCode] = useState<Record<string, RemediationState>>({});
@@ -488,14 +489,7 @@ export function SecurityDashboard() {
     historyDisplayName,
     isLoading,
   } = useDashboardData(historyId);
-  const servers = [
-    { id: "rocky9-server1", name: "rocky9-server1", ip: "192.168.1.101", os: "Rocky9" },
-    { id: "rocky9-server2", name: "rocky9-server2", ip: "192.168.1.102", os: "Rocky9" },
-    { id: "rocky10-server1", name: "rocky10-server1", ip: "192.168.1.201", os: "Rocky10" },
-    { id: "rocky10-server2", name: "rocky10-server2", ip: "192.168.1.202", os: "Rocky10" },
-    { id: "ubuntu24-server1", name: "ubuntu24-server1", ip: "192.168.1.301", os: "Ubuntu24" },
-    { id: "ubuntu24-server2", name: "ubuntu24-server2", ip: "192.168.1.302", os: "Ubuntu24" },
-  ];
+  const { servers } = useServerCatalog();
 
   const preferredServerId = historyServerName ?? selectedServer;
   const currentServer = servers.find(
@@ -505,8 +499,14 @@ export function SecurityDashboard() {
   );
 
   useEffect(() => {
-    if (historyServerName) setSelectedServer(historyServerName);
-  }, [historyServerName]);
+    if (historyServerName) {
+      setSelectedServer(historyServerName);
+      return;
+    }
+    if (!selectedServer && servers.length > 0) {
+      setSelectedServer(servers[0].name);
+    }
+  }, [historyServerName, selectedServer, servers]);
 
   // 필터링된 취약점 목록
   const sourceVulnerabilities = historyId ? vulnerabilities : mockVulnerabilities;
@@ -565,7 +565,7 @@ export function SecurityDashboard() {
       );
 
   const normalizeCode = (code: string) => normalizeUCode(code);
-  const resolveServerName = () => historyServerName ?? currentServer?.id ?? selectedServer;
+  const resolveServerName = () => historyServerName ?? currentServer?.name ?? selectedServer;
   const isActionDone = (status: string) => {
     const s = (status || "").trim();
     if (!s) return false;
